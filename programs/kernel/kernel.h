@@ -2,6 +2,7 @@
 #define KERNEL_H
 
 #include <stdint.h>
+#include "kernel_list.h"
 
 /*
  * A small preemptive kernel. Tasks run on their own stacks; the kernel swaps
@@ -41,6 +42,33 @@ void kernel_delay(uint32_t ms);
 
 /* Ticks (ms) since kernel_start(). Wraps after about 49 days. */
 uint32_t kernel_ticks(void);
+
+/*
+ * Binary semaphore: a signal one task waits for and another gives.
+ *
+ * Contract: count is 0 or 1. A give with nobody waiting sets it to 1 and is
+ * remembered, but a second give before a take changes nothing (the two merge
+ * into one). A give with tasks waiting wakes the MOST important waiter (equals
+ * in the order they began to wait) and leaves count at 0; if it outranks the
+ * giver it runs at once. A semaphore needs sem_init() before first use, and
+ * must not move or be copied afterwards (tasks point into it).
+ */
+typedef struct {
+    volatile uint8_t count;             /* 1 = a give is stored */
+    node_t waiters;                     /* tasks waiting, most important first */
+} sem_t;
+
+/* Start empty: count 0, nobody waiting. */
+void sem_init(sem_t *s);
+
+/* If a give is stored, consume it and return. Otherwise sleep until a give
+   wakes this task. No timeout: it can wait forever. Never call it from an
+   interrupt, from the idle task or inside a critical section. */
+void sem_take(sem_t *s);
+
+/* Signal. Wakes the most important waiter, or stores one give. Callable from
+   any task. */
+void sem_give(sem_t *s);
 
 /*
  * Critical section: while inside, no task swap can happen, so shared data can

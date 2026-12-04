@@ -7,11 +7,13 @@
  * The scheduler: which task runs, and for how long. The context switch itself
  * is in port_cm4.c.
  *
- * Contract: tasks are READY or BLOCKED. Every READY task sits in the ready
- * list of its priority, and ready_bitmap has bit p set exactly while list p is
- * not empty. Every BLOCKED task sits in the delayed list, ordered by wake
- * time, soonest first; a task is in exactly one of the two, so one node
- * serves both. Every tick (1 ms) kernel_tick() wakes the tasks at the front
+ * Contract: tasks are READY, BLOCKED or WAITING. Every READY task sits in the
+ * ready list of its priority, and ready_bitmap has bit p set exactly while
+ * list p is not empty. Every BLOCKED task sits in the delayed list, ordered by
+ * wake time, soonest first. Every WAITING task sits in the waiters list of the
+ * semaphore it waits on, most important first. A task is in exactly one list,
+ * so one node serves all three; only sem_give() wakes a WAITING task, the tick
+ * never touches it. Every tick (1 ms) kernel_tick() wakes the tasks at the front
  * of the delayed list whose time has come (all of them, a tick can wake
  * several) and picks the most important READY task: the top bit of the
  * bitmap names its priority, the first node of that list is the task. A woken
@@ -20,8 +22,10 @@
  * alone at priority 0 and runs only when nothing else is ready.
  *
  * Who changes a task's state and lists (one writer at a time):
- *   - the task itself blocks, inside a critical section (kernel_delay)
- *   - kernel_tick wakes it, in the SysTick handler
+ *   - the task itself blocks, inside a critical section (kernel_delay,
+ *     sem_take)
+ *   - kernel_tick wakes it, in the SysTick handler (a delay), or sem_give
+ *     does, inside a critical section (a signal)
  *   - PendSV changes no state: it only swaps stacks
  * SysTick cannot run during a critical section, so a half-done change (a task
  * out of its list but not yet BLOCKED) is never seen.
@@ -176,6 +180,69 @@ void kernel_delay(uint32_t ms)
 
     while (current_task->state == TASK_BLOCKED) {
     }
+}
+
+/* ---- Semaphore -------------------------------------------------------- */
+
+void sem_init(sem_t *s)
+{
+    s->count = 0u;
+    list_init(&s->waiters);
+}
+
+/* Take t out of its ready list and put it in s's waiters, most important
+   first. The walk stops at the first waiter LESS important than t, so equals
+   stay in the order they began to wait. */
+static void block_on(task_t *t, sem_t *s)
+{
+    list_remove(&t->node);
+    if (list_is_empty(&ready[t->priority])) {
+        ready_bitmap &= ~(1u << t->priority);
+    }
+    t->state = TASK_WAITING;
+
+    node_t *pos = s->waiters.next;
+    while (pos != &s->waiters &&
+           ((task_t *)pos->owner)->priority >= t->priority) {
+        pos = pos->next;
+    }
+    list_insert_before(pos, &t->node);
+}
+
+/* Same shape as kernel_delay: change lists and state inside the critical
+   section, then wait for the swap. The wait loop leaves only after a give has
+   made the task READY and it has been run again. */
+void sem_take(sem_t *s)
+{
+    uint32_t m = port_enter_critical();
+
+    if (s->count != 0u) {
+        s->count = 0u;
+        port_exit_critical(m);
+        return;
+    }
+    block_on(current_task, s);
+    schedule();
+    port_exit_critical(m);
+
+    while (current_task->state == TASK_WAITING) {
+    }
+}
+
+void sem_give(sem_t *s)
+{
+    uint32_t m = port_enter_critical();
+
+    if (list_is_empty(&s->waiters)) {
+        s->count = 1u;                 /* nobody waiting: keep it (a second give merges) */
+    } else {
+        task_t *t = (task_t *)s->waiters.next->owner;
+
+        list_remove(&t->node);
+        make_ready(t);                 /* the give is used up: count stays 0 */
+        schedule();                    /* a woken task that outranks us runs at once */
+    }
+    port_exit_critical(m);
 }
 
 uint32_t kernel_enter_critical(void)
