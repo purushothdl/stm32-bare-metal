@@ -7,8 +7,8 @@
  * A small preemptive kernel. Tasks run on their own stacks; the kernel swaps
  * them on every 1 ms tick, and a task can sleep with kernel_delay().
  *
- * Contract: call kernel_task_create() once per task (the first one created
- * runs first), then kernel_start(), which never returns: main() and its stack
+ * Contract: call kernel_task_create() once per task, then kernel_start(),
+ * which never returns: main() and its stack
  * are abandoned. A task function must never return. The kernel adds its own
  * idle task, which sleeps in WFI whenever no task is ready.
  *
@@ -18,10 +18,15 @@
 
 #define KERNEL_MAX_TASKS 4u            /* application tasks, idle not counted */
 
-/* Add a task. Stops forever if there is no room (a setup mistake). */
-void kernel_task_create(void (*entry)(void));
+#define KERNEL_PRIORITIES 8u           /* priorities 0 to 7; 0 is the idle task's */
 
-/* Start the scheduler and run the first task. Does not return. */
+/* Add a task. Priority 1 to 7, higher number = more important. The most
+   important READY task always runs; equals take turns. A task that never
+   blocks starves every task below it. Stops forever if there is no room or
+   the priority is 0 or 8 and up (a setup mistake). */
+void kernel_task_create(void (*entry)(void), uint8_t priority);
+
+/* Start the scheduler and run the most important task. Does not return. */
 void kernel_start(void);
 
 /* Sleep the calling task. Wakes on the n-th tick from now, so the real time

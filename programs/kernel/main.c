@@ -2,20 +2,29 @@
 #include "kernel.h"
 
 /*
- * Step 5: two tasks that sleep with kernel_delay().
+ * Step 6a: priorities.
  *
- * Contract: task A toggles the LED on PA5 every 500 ms, so it blinks at 1 Hz.
- * Task B counts a run every 100 ms. Both spend nearly all their time asleep,
- * so the kernel's idle task has the CPU almost all the time.
+ * Task A (priority 1) toggles the LED on PA5 every 500 ms.
+ * Task B (priority 2) counts a run every 100 ms.
+ * Task C (priority 1, same as A) counts in a busy loop and never blocks.
  *
- * Read with the debugger (all four are plain variables):
- *   a_toggles  about  ticks / 500
- *   b_runs     about  ticks / 100
- * ticks and idle_count are inside kernel.c.
+ * Contract: B outranks A and C but sleeps almost all the time. A and C are
+ * equals and take turns: C never blocks, so it fills every moment A is asleep,
+ * and idle never runs. When A wakes it joins C's list and gets the CPU at the
+ * next tick, not at once (the tick that woke it picks C again, because the
+ * picked task goes to the back of the list). A therefore starts about 1 ms
+ * late every time, and its delay is counted from that late start.
+ *
+ * Measured earlier (step 6a, no C): a_toggles = ticks / 500 rounded up, no
+ * drift, idle_count close to the ticks.
+ *
+ * Read with the debugger: a_toggles, b_runs and c_runs here; tick_count and
+ * idle_count are inside kernel.c.
  */
 
 static volatile uint32_t a_toggles;
 static volatile uint32_t b_runs;
+static volatile uint32_t c_runs;
 
 static void led_init(void)
 {
@@ -44,10 +53,18 @@ static void entry_b(void)
     }
 }
 
+static void entry_c(void)
+{
+    for (;;) {
+        c_runs = c_runs + 1u;
+    }
+}
+
 int main(void)
 {
     led_init();
-    kernel_task_create(entry_a);
-    kernel_task_create(entry_b);
+    kernel_task_create(entry_a, 1u);
+    kernel_task_create(entry_b, 2u);
+    kernel_task_create(entry_c, 1u);
     kernel_start();                     /* does not return */
 }

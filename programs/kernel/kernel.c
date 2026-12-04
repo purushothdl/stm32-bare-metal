@@ -7,17 +7,21 @@
  * The scheduler: which task runs, and for how long. The context switch itself
  * is in port_cm4.c.
  *
- * Contract: tasks are READY or BLOCKED. Every tick (1 ms) kernel_tick() wakes
- * the blocked tasks whose time has come and picks the next READY task, going
- * round the tasks in the order they were created. The idle task runs only when
- * nothing else is ready, so it is never chosen over a ready task.
+ * Contract: tasks are READY or BLOCKED. Every READY task sits in the ready
+ * list of its priority, and ready_bitmap has bit p set exactly while list p is
+ * not empty. Every tick (1 ms) kernel_tick() wakes the blocked tasks whose
+ * time has come and picks the most important READY task: the top bit of the
+ * bitmap names its priority, the first node of that list is the task. A woken
+ * task that outranks the running one takes the CPU at once. Equal tasks take
+ * turns because a picked task goes to the back of its list. The idle task is
+ * alone at priority 0 and runs only when nothing else is ready.
  *
- * Who changes a task's state (one writer at a time):
- *   - the task itself sets BLOCKED, inside a critical section (kernel_delay)
- *   - kernel_tick sets BLOCKED -> READY, in the SysTick handler
+ * Who changes a task's state and lists (one writer at a time):
+ *   - the task itself blocks, inside a critical section (kernel_delay)
+ *   - kernel_tick wakes it, in the SysTick handler
  *   - PendSV changes no state: it only swaps stacks
- * SysTick cannot run during a critical section, so a half-written state (BLOCKED
- * with the old wake time) is never seen.
+ * SysTick cannot run during a critical section, so a half-done change (a task
+ * out of its list but not yet BLOCKED) is never seen.
  */
 
 #define STACK_WORDS 128u               /* 512 bytes per task stack */
@@ -30,7 +34,9 @@ static uint32_t idle_stack[STACK_WORDS] __attribute__((aligned(8)));
 static task_t   tasks[KERNEL_MAX_TASKS];
 static task_t   idle_task;
 static unsigned task_count;
-static unsigned last_run;              /* index of the task picked last */
+
+static node_t   ready[KERNEL_PRIORITIES];  /* one list per priority */
+static uint32_t ready_bitmap;              /* bit p set = ready[p] not empty */
 
 task_t *volatile current_task;
 task_t *volatile next_task;
@@ -38,22 +44,40 @@ task_t *volatile next_task;
 static volatile uint32_t tick_count;
 static volatile uint32_t idle_count;   /* how often idle woke from WFI */
 
+/* ---- State changes (the only places the lists and the bitmap change) --- */
+
+static void make_ready(task_t *t)
+{
+    list_insert_tail(&ready[t->priority], &t->node);
+    ready_bitmap |= 1u << t->priority;
+    t->state = TASK_READY;
+}
+
+/* The bit goes only when the LAST task of that priority leaves: a bitmap
+   cannot count, so ask the list. */
+static void make_blocked(task_t *t)
+{
+    list_remove(&t->node);
+    if (list_is_empty(&ready[t->priority])) {
+        ready_bitmap &= ~(1u << t->priority);
+    }
+    t->state = TASK_BLOCKED;
+}
+
 /* ---- Picking ---------------------------------------------------------- */
 
-/* The next READY task after last_run, wrapping round, so equal tasks take
-   turns. The loop ends on last_run itself, so a lone ready task is picked
-   again. Falls back to idle when nothing is ready. */
+/* The first task of the most important non-empty list, moved to the back so
+   equals take turns. The bitmap is never 0 (idle is always READY), so the
+   count-leading-zeros below is defined. 31 - clz is the index of the top bit. */
 static task_t *pick_next(void)
 {
-    for (unsigned i = 1u; i <= task_count; i++) {
-        unsigned idx = (last_run + i) % task_count;
+    unsigned top = 31u - (unsigned)__builtin_clz(ready_bitmap);
+    node_t *head = &ready[top];
+    node_t *n = head->next;
 
-        if (tasks[idx].state == TASK_READY) {
-            last_run = idx;
-            return &tasks[idx];
-        }
-    }
-    return &idle_task;
+    list_remove(n);
+    list_insert_tail(head, n);
+    return (task_t *)n->owner;
 }
 
 /* Choose, and ask for a swap only if the choice is another task. Called from
@@ -77,7 +101,7 @@ void kernel_tick(void)
     for (unsigned i = 0u; i < task_count; i++) {
         if (tasks[i].state == TASK_BLOCKED &&
             (int32_t)(tick_count - tasks[i].wake_tick) >= 0) {
-            tasks[i].state = TASK_READY;
+            make_ready(&tasks[i]);
         }
     }
     schedule();
@@ -90,29 +114,34 @@ uint32_t kernel_ticks(void)
 
 /* ---- API -------------------------------------------------------------- */
 
-void kernel_task_create(void (*entry)(void))
+/* Only records the task. It joins its ready list in kernel_start(), where the
+   lists are set up. */
+void kernel_task_create(void (*entry)(void), uint8_t priority)
 {
-    if (task_count >= KERNEL_MAX_TASKS) {
-        for (;;) {                     /* no room: a setup mistake */
+    if (task_count >= KERNEL_MAX_TASKS || priority == 0u ||
+        priority >= KERNEL_PRIORITIES) {
+        for (;;) {                     /* a setup mistake */
         }
     }
     tasks[task_count].sp = port_stack_init(stacks[task_count], STACK_WORDS, entry);
-    tasks[task_count].state = TASK_READY;
+    tasks[task_count].priority = priority;
+    tasks[task_count].node.owner = &tasks[task_count];
     task_count++;
 }
 
-/* Block the caller, then wait for the swap. The state and the wake time change
-   together inside the critical section. schedule() skips this task because it
-   is BLOCKED, and the swap it requests stays pending until the section ends:
-   BASEPRI masks PendSV too. The wait loop is there because that swap might
-   not happen before the very next instruction; the task must not run on past
-   its own delay. It leaves the loop only after being woken (READY) and run. */
+/* Block the caller, then wait for the swap. The list change, the state and
+   the wake time all happen inside the critical section. schedule() cannot
+   pick this task because it is out of its ready list, and the swap it
+   requests stays pending until the section ends: BASEPRI masks PendSV too.
+   The wait loop is there because that swap might not happen before the very
+   next instruction; the task must not run on past its own delay. It leaves
+   the loop only after being woken (READY) and run. */
 void kernel_delay(uint32_t ms)
 {
     uint32_t m = port_enter_critical();
 
     current_task->wake_tick = tick_count + ms;
-    current_task->state = TASK_BLOCKED;
+    make_blocked(current_task);
     schedule();
     port_exit_critical(m);
 
@@ -144,11 +173,22 @@ static void idle_entry(void)
 
 void kernel_start(void)
 {
-    idle_task.sp = port_stack_init(idle_stack, STACK_WORDS, idle_entry);
-    idle_task.state = TASK_READY;
+    for (unsigned p = 0u; p < KERNEL_PRIORITIES; p++) {
+        list_init(&ready[p]);
+    }
+    ready_bitmap = 0u;
 
-    last_run = 0u;
-    current_task = &tasks[0];
-    next_task = &tasks[0];
-    port_start(tasks[0].sp);
+    idle_task.sp = port_stack_init(idle_stack, STACK_WORDS, idle_entry);
+    idle_task.priority = 0u;
+    idle_task.node.owner = &idle_task;
+    make_ready(&idle_task);
+
+    for (unsigned i = 0u; i < task_count; i++) {
+        make_ready(&tasks[i]);
+    }
+
+    task_t *first = pick_next();
+    current_task = first;
+    next_task = first;
+    port_start(first->sp);
 }

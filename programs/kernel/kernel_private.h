@@ -2,6 +2,7 @@
 #define KERNEL_PRIVATE_H
 
 #include <stdint.h>
+#include "kernel_list.h"
 
 /* Shared by kernel.c (the scheduler) and port_cm4.c (the context switch). Not
    for applications: they include kernel.h only. */
@@ -14,7 +15,9 @@ typedef enum { TASK_READY, TASK_BLOCKED } task_state_t;
 typedef struct {
     uint32_t *sp;                       /* saved PSP, valid while NOT running */
     volatile task_state_t state;        /* READY or BLOCKED */
+    uint8_t priority;                   /* higher number = more important; idle is 0 */
     volatile uint32_t wake_tick;        /* tick at which a BLOCKED task wakes */
+    node_t node;                        /* its place in the ready list while READY */
 } task_t;
 
 /* Not static, and named in the PendSV assembly. volatile: they change inside
