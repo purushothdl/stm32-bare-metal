@@ -2,29 +2,30 @@
 #include "kernel.h"
 
 /*
- * Step 6a: priorities.
+ * Step 6c: a sorted delayed list.
  *
  * Task A (priority 1) toggles the LED on PA5 every 500 ms.
  * Task B (priority 2) counts a run every 100 ms.
  * Task C (priority 1, same as A) counts in a busy loop and never blocks.
+ * Task D (priority 2, same as B) counts a run every 100 ms.
  *
- * Contract: B outranks A and C but sleeps almost all the time. A and C are
- * equals and take turns: C never blocks, so it fills every moment A is asleep,
- * and idle never runs. When A wakes it joins C's list and gets the CPU at the
- * next tick, not at once (the tick that woke it picks C again, because the
- * picked task goes to the back of the list). A therefore starts about 1 ms
- * late every time, and its delay is counted from that late start.
+ * Contract: B and D share a priority and a period, so they block on the same
+ * tick and get the SAME wake tick. The tick must wake both in one pass. If it
+ * woke only the front of the delayed list, D would run a tick late and its
+ * wake tick would end in 1 forever (101, 201, ...). Expect both saved wake
+ * ticks to be exact multiples of 100.
  *
- * Measured earlier (step 6a, no C): a_toggles = ticks / 500 rounded up, no
- * drift, idle_count close to the ticks.
+ * Measured earlier (step 6b): A starts about 1 ms late behind the busy C, so
+ * its period is 501 ms.
  *
- * Read with the debugger: a_toggles, b_runs and c_runs here; tick_count and
- * idle_count are inside kernel.c.
+ * Read with the debugger: a_toggles, b_runs, c_runs and d_runs here; tick_count
+ * and idle_count are inside kernel.c, and the delayed list is `delayed`.
  */
 
 static volatile uint32_t a_toggles;
 static volatile uint32_t b_runs;
 static volatile uint32_t c_runs;
+static volatile uint32_t d_runs;
 
 static void led_init(void)
 {
@@ -60,11 +61,20 @@ static void entry_c(void)
     }
 }
 
+static void entry_d(void)
+{
+    for (;;) {
+        d_runs = d_runs + 1u;
+        kernel_delay(100u);
+    }
+}
+
 int main(void)
 {
     led_init();
     kernel_task_create(entry_a, 1u);
     kernel_task_create(entry_b, 2u);
     kernel_task_create(entry_c, 1u);
+    kernel_task_create(entry_d, 2u);
     kernel_start();                     /* does not return */
 }

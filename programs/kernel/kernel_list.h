@@ -32,13 +32,20 @@ static inline int list_is_empty(const node_t *head)
     return head->next == head;
 }
 
+/* Put n just before pos. pos may be a node in the list, or the head itself,
+   which means "at the back". */
+static inline void list_insert_before(node_t *pos, node_t *n)
+{
+    n->prev = pos->prev;
+    n->next = pos;
+    pos->prev->next = n;
+    pos->prev = n;
+}
+
 /* Put n at the back, just before the head. */
 static inline void list_insert_tail(node_t *head, node_t *n)
 {
-    n->prev = head->prev;
-    n->next = head;
-    head->prev->next = n;
-    head->prev = n;
+    list_insert_before(head, n);
 }
 
 /* Unlink n from whatever list it is in. Needs no head: that is the point of

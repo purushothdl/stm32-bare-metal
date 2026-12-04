@@ -29,10 +29,14 @@ void kernel_task_create(void (*entry)(void), uint8_t priority);
 /* Start the scheduler and run the most important task. Does not return. */
 void kernel_start(void);
 
+/* Longest delay, in ms (about 24 days). The delayed list is ordered with a
+   signed compare of 32-bit ticks, which only holds for gaps under 2^31. */
+#define KERNEL_MAX_DELAY_MS 0x7FFFFFFFu
+
 /* Sleep the calling task. Wakes on the n-th tick from now, so the real time
-   is between n-1 and n ms (the current tick is already part way through).
-   Never call it from an interrupt, from the idle task or inside a critical
-   section. */
+   is between n-1 and n ms (the current tick is already part way through). A
+   longer request than KERNEL_MAX_DELAY_MS is cut to it. Never call it from an
+   interrupt, from the idle task or inside a critical section. */
 void kernel_delay(uint32_t ms);
 
 /* Ticks (ms) since kernel_start(). Wraps after about 49 days. */
