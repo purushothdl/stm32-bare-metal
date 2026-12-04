@@ -1,5 +1,6 @@
 #include <stddef.h>
 #include "stm32f4xx.h"
+#include "kernel.h"
 #include "port.h"
 #include "kernel_private.h"
 
@@ -46,6 +47,9 @@ enum { F_R0, F_R1, F_R2, F_R3, F_R12, F_LR, F_PC, F_XPSR };
    (__NVIC_PRIO_BITS), so 15 is the lowest. SHPR3.PRI_14, PM0214 p.234.
    SysTick_Config() puts SysTick at the same lowest priority. */
 #define SWAP_PRIORITY ((1u << __NVIC_PRIO_BITS) - 1u)
+
+/* The priority kernel.h tells interrupt handlers to use must be the swap level. */
+_Static_assert(KERNEL_IRQ_PRIORITY == SWAP_PRIORITY, "KERNEL_IRQ_PRIORITY must be the swap level");
 
 /* BASEPRI blocks every exception whose priority value is >= BASEPRI (PM0214
    p.25). Only bits 7:4 are implemented, so level 15 is written as 0xF0. That

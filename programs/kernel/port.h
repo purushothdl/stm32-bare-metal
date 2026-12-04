@@ -10,6 +10,8 @@
  *
  * Contract: PendSV and SysTick run at the lowest priority, so a swap is never
  * cut in half. The tick is 1 ms (HSI 16 MHz, clock_init() not called).
+ * Interrupt handlers that call the kernel run at the same level
+ * (KERNEL_IRQ_PRIORITY in kernel.h), so a critical section holds them back.
  */
 
 /* Build the first-run picture on a fresh stack and return the initial saved

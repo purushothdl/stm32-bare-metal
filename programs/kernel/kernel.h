@@ -67,8 +67,18 @@ void sem_init(sem_t *s);
 void sem_take(sem_t *s);
 
 /* Signal. Wakes the most important waiter, or stores one give. Callable from
-   any task. */
+   a task, or from an interrupt handler whose priority is
+   KERNEL_IRQ_PRIORITY (see below). */
 void sem_give(sem_t *s);
+
+/* Priority of every interrupt that calls the kernel (NVIC_SetPriority). It is
+   the swap level, the one BASEPRI masks, so such a handler can never cut into
+   a critical section: it runs before or after one, never in the middle. A
+   handler left at a more urgent level (0 is the reset default) would, and
+   could read a list half edited or give just after sem_take checked the count
+   and before it queued, losing the wake-up. Checked against the port in
+   port_cm4.c. Handlers at other levels must not call the kernel. */
+#define KERNEL_IRQ_PRIORITY 15u
 
 /*
  * Critical section: while inside, no task swap can happen, so shared data can
