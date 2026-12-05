@@ -58,6 +58,10 @@ to find the chapter/section/table. Do not dump full TOCs into context; query on 
 
 A separate ARM64 Linux dev machine, not the STM32 board. Reach it with `ssh codex` (Rex host `codex`). Its docs and scripts are in `../codex/`: read `../codex/AGENTS.md` before doing anything with it. `sudo` needs the owner's password; ask before installing, changing or rebooting anything; never flash or relock it.
 
+## FreeRTOS reference (read-only)
+
+A shallow clone of FreeRTOS-Kernel V11.3.3 sits beside this repo at `../FreeRTOS-Kernel/` (`tasks.c`, `queue.c`, `list.c`, `portable/GCC/ARM_CM4F/port.c`). It is for checking claims about how FreeRTOS does something while building `programs/kernel/`: open the file and quote the line, do not answer from memory. Form our own design first, then compare. Never copy code from it into the kernel; never edit it.
+
 ## Skills
 
 - To write a program or module (or when given a "what to do next" brief), follow `.claude/skills/write-module/SKILL.md`.

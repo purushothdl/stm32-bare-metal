@@ -11,9 +11,11 @@
  * ready list of its priority, and ready_bitmap has bit p set exactly while
  * list p is not empty. Every BLOCKED task sits in the delayed list, ordered by
  * wake time, soonest first. Every WAITING task sits in the waiters list of the
- * semaphore it waits on, most important first. A task is in exactly one list,
- * so one node serves all three; only sem_give() wakes a WAITING task, the tick
- * never touches it. Every tick (1 ms) kernel_tick() wakes the tasks at the front
+ * semaphore it waits on (kernel_sem.c). A task is in exactly one list, so one
+ * node serves all three; the tick never touches a WAITING task. This file owns
+ * the ready lists, the bitmap and the delayed list; kernel_sem.c changes them
+ * only through sched_make_ready(), sched_leave_ready() and sched_reschedule()
+ * (kernel_private.h). Every tick (1 ms) kernel_tick() wakes the tasks at the front
  * of the delayed list whose time has come (all of them, a tick can wake
  * several) and picks the most important READY task: the top bit of the
  * bitmap names its priority, the first node of that list is the task. A woken
@@ -54,25 +56,33 @@ static volatile uint32_t idle_count;   /* how often idle woke from WFI */
 
 /* ---- State changes (the only places the lists and the bitmap change) --- */
 
-static void make_ready(task_t *t)
+/* The interface other kernel files (kernel_sem.c) use; see kernel_private.h.
+   Callers hold the critical section, or are the tick. */
+
+void sched_make_ready(task_t *t)
 {
     list_insert_tail(&ready[t->priority], &t->node);
     ready_bitmap |= 1u << t->priority;
     t->state = TASK_READY;
 }
 
-/* Take t out of its ready list and put it in the delayed list, in wake order.
-   The bit goes only when the LAST task of that priority leaves: a bitmap
-   cannot count, so ask the list. The walk stops at the first task that wakes
-   LATER than t, so t lands after tasks with the same wake tick (they wake in
-   the order they blocked). The signed difference keeps the order right across
-   the 32-bit wrap. */
-static void block_until(task_t *t, uint32_t wake)
+/* Take t out of its ready list. The bit goes only when the LAST task of that
+   priority leaves: a bitmap cannot count, so ask the list. */
+void sched_leave_ready(task_t *t)
 {
     list_remove(&t->node);
     if (list_is_empty(&ready[t->priority])) {
         ready_bitmap &= ~(1u << t->priority);
     }
+}
+
+/* Put t in the delayed list, in wake order. The walk stops at the first task
+   that wakes LATER than t, so t lands after tasks with the same wake tick
+   (they wake in the order they blocked). The signed difference keeps the
+   order right across the 32-bit wrap. */
+static void block_until(task_t *t, uint32_t wake)
+{
+    sched_leave_ready(t);
 
     t->wake_tick = wake;
     t->state = TASK_BLOCKED;
@@ -102,8 +112,8 @@ static task_t *pick_next(void)
 }
 
 /* Choose, and ask for a swap only if the choice is another task. Called from
-   SysTick, or from a task inside a critical section. */
-static void schedule(void)
+   SysTick, or from a task or interrupt handler inside the kernel's level. */
+void sched_reschedule(void)
 {
     task_t *n = pick_next();
 
@@ -130,9 +140,9 @@ void kernel_tick(void)
             break;                     /* the front is not due, nor is anyone behind it */
         }
         list_remove(&t->node);
-        make_ready(t);
+        sched_make_ready(t);
     }
-    schedule();
+    sched_reschedule();
 }
 
 uint32_t kernel_ticks(void)
@@ -160,9 +170,9 @@ void kernel_task_create(void (*entry)(void), uint8_t priority)
 /* Block the caller, then wait for the swap. The list changes, the state and
    the wake time all happen inside the critical section; the sorted insert
    walks the delayed list there, so the section grows with the number of
-   sleepers. schedule() cannot
-   pick this task because it is out of its ready list, and the swap it
-   requests stays pending until the section ends: BASEPRI masks PendSV too.
+   sleepers. sched_reschedule() cannot pick this task because it is out of
+   its ready list, and the swap it requests stays pending until the section
+   ends: BASEPRI masks PendSV too.
    The wait loop is there because that swap might not happen before the very
    next instruction; the task must not run on past its own delay. It leaves
    the loop only after being woken (READY) and run. */
@@ -175,74 +185,11 @@ void kernel_delay(uint32_t ms)
     uint32_t m = port_enter_critical();
 
     block_until(current_task, tick_count + ms);
-    schedule();
+    sched_reschedule();
     port_exit_critical(m);
 
     while (current_task->state == TASK_BLOCKED) {
     }
-}
-
-/* ---- Semaphore -------------------------------------------------------- */
-
-void sem_init(sem_t *s)
-{
-    s->count = 0u;
-    list_init(&s->waiters);
-}
-
-/* Take t out of its ready list and put it in s's waiters, most important
-   first. The walk stops at the first waiter LESS important than t, so equals
-   stay in the order they began to wait. */
-static void block_on(task_t *t, sem_t *s)
-{
-    list_remove(&t->node);
-    if (list_is_empty(&ready[t->priority])) {
-        ready_bitmap &= ~(1u << t->priority);
-    }
-    t->state = TASK_WAITING;
-
-    node_t *pos = s->waiters.next;
-    while (pos != &s->waiters &&
-           ((task_t *)pos->owner)->priority >= t->priority) {
-        pos = pos->next;
-    }
-    list_insert_before(pos, &t->node);
-}
-
-/* Same shape as kernel_delay: change lists and state inside the critical
-   section, then wait for the swap. The wait loop leaves only after a give has
-   made the task READY and it has been run again. */
-void sem_take(sem_t *s)
-{
-    uint32_t m = port_enter_critical();
-
-    if (s->count != 0u) {
-        s->count = 0u;
-        port_exit_critical(m);
-        return;
-    }
-    block_on(current_task, s);
-    schedule();
-    port_exit_critical(m);
-
-    while (current_task->state == TASK_WAITING) {
-    }
-}
-
-void sem_give(sem_t *s)
-{
-    uint32_t m = port_enter_critical();
-
-    if (list_is_empty(&s->waiters)) {
-        s->count = 1u;                 /* nobody waiting: keep it (a second give merges) */
-    } else {
-        task_t *t = (task_t *)s->waiters.next->owner;
-
-        list_remove(&t->node);
-        make_ready(t);                 /* the give is used up: count stays 0 */
-        schedule();                    /* a woken task that outranks us runs at once */
-    }
-    port_exit_critical(m);
 }
 
 uint32_t kernel_enter_critical(void)
@@ -278,10 +225,10 @@ void kernel_start(void)
     idle_task.sp = port_stack_init(idle_stack, STACK_WORDS, idle_entry);
     idle_task.priority = 0u;
     idle_task.node.owner = &idle_task;
-    make_ready(&idle_task);
+    sched_make_ready(&idle_task);
 
     for (unsigned i = 0u; i < task_count; i++) {
-        make_ready(&tasks[i]);
+        sched_make_ready(&tasks[i]);
     }
 
     task_t *first = pick_next();

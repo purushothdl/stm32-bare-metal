@@ -31,4 +31,24 @@ extern task_t *volatile next_task;
 /* Called by the SysTick handler once per tick: counts, wakes, picks. */
 void kernel_tick(void);
 
+/*
+ * What the scheduler (kernel.c) offers the files that block and wake tasks
+ * (kernel_sem.c now; the queue and mutex of step 8 later).
+ *
+ * Contract: call these only inside a critical section, or from the tick. They
+ * are the only code that touches the ready lists and the bitmap.
+ */
+
+/* Put t at the back of its priority's ready list and mark it READY. t must be
+   in no list. */
+void sched_make_ready(task_t *t);
+
+/* Take t out of its ready list (and clear the priority's bit if it was the
+   last). The caller then puts it in another list and sets its state. */
+void sched_leave_ready(task_t *t);
+
+/* Choose the most important READY task, and ask for a swap if it is not the
+   running one. Call it after any change that could alter that choice. */
+void sched_reschedule(void);
+
 #endif
