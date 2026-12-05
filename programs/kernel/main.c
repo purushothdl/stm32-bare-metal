@@ -2,60 +2,42 @@
 #include "kernel.h"
 
 /*
- * Step 7b, part 2: the button gives the semaphore from an interrupt, with a
- * 20 ms guard.
+ * Step 8a, second test: several timed waiters on one semaphore, ms == 0 and
+ * KERNEL_WAIT_FOREVER.
  *
- * PC13 falling edges raise EXTI15_10 (as in programs/button_irq.c). The
- * handler clears the pending bit and counts the edge. If the last accepted
- * edge was at least DEBOUNCE_MS ago it also calls sem_give(); otherwise it
- * counts the edge as ignored. Task A (priority 2) takes the semaphore,
- * toggles the LED on PA5 and counts. Task C (priority 1) counts in a busy
- * loop and never blocks.
+ * W1 and W2 (priority 2, the same) both call sem_take(&sem, 300) in a loop.
+ * They wait on the SAME semaphore with the SAME timeout, so while both wait
+ * they are in the waiters list in the order they began to wait, and in the
+ * delayed list the same way. Each ending of a wait is logged with its tick.
+ * G (priority 1) sleeps 500 ms, then gives sem; every 4th time it also gives
+ * sem2.
+ * X (priority 1) tests the other two kinds of wait on sem2: ms == 0 on an
+ * empty semaphore (must say SEM_TIMEOUT at once), a give then ms == 0 (must
+ * say SEM_OK at once), then KERNEL_WAIT_FOREVER until G's give.
  *
- * Contract: the handler runs at KERNEL_IRQ_PRIORITY, so no critical section is
- * ever cut into. A outranks C, so a give wakes A and A runs as soon as the
- * handler returns, although C never yields. edges = gives + ignored, and
- * a_toggles follows gives. Part 1 (no guard) measured 8 presses = 8 edges =
- * 8 toggles: this button showed no bounce then, so with ordinary presses the
- * guard changes nothing (ignored stays 0); it only acts if edges come within
- * 20 ms of each other.
+ * Contract: a give wakes the FIRST waiter, the one that has waited longest
+ * (equal priority); W1 before W2 on a tie. A timeout wakes both when both
+ * are due on the same tick, W1 first. log_buf holds the first LOG_N events:
+ * (tick << 8) | (task id << 1) | (1 if SEM_OK, 0 if SEM_TIMEOUT).
+ * x_empty_to and x_stored_ok each count once per X loop, x_forever_ok once
+ * per wake from G, so they stay within 1 of each other.
  *
- * Read with the debugger: edges, gives, ignored, a_toggles, c_runs and the
- * sem here (count and the waiters list); tick_count and idle_count are inside
- * kernel.c.
+ * No busy task: idle runs between events.
+ *
+ * Read with the debugger: log_n, log_buf, the counters, sem, sem2, the delayed
+ * list and the task records (tasks in creation order: W1, W2, G, X).
  */
 
-#define LED_PIN     5u
-#define BUTTON_PIN  13u
-#define DEBOUNCE_MS 20u
+#define LOG_N 64u
 
-static volatile uint32_t edges;         /* handler runs: one per falling edge */
-static volatile uint32_t gives;         /* edges that passed the guard */
-static volatile uint32_t ignored;       /* edges the guard dropped */
-static volatile uint32_t a_toggles;
-static volatile uint32_t c_runs;
+static volatile uint32_t log_buf[LOG_N];
+static volatile uint32_t log_n;
+static volatile uint32_t w1_oks, w1_timeouts;
+static volatile uint32_t w2_oks, w2_timeouts;
+static volatile uint32_t g_gives;
+static volatile uint32_t x_empty_to, x_stored_ok, x_forever_ok;
 static sem_t sem;
-
-/* Starts DEBOUNCE_MS in the past, so the first press passes even in the first
-   20 ms of the run. The signed difference stays right across the tick wrap. */
-static uint32_t last_accepted = 0u - DEBOUNCE_MS;
-
-void EXTI15_10_IRQHandler(void)
-{
-    if ((EXTI->PR & EXTI_PR_PR13) != 0u) {
-        EXTI->PR = EXTI_PR_PR13;                 /* write 1 to clear pending */
-        edges = edges + 1u;
-
-        uint32_t now = kernel_ticks();
-        if ((int32_t)(now - last_accepted) >= (int32_t)DEBOUNCE_MS) {
-            last_accepted = now;
-            gives = gives + 1u;
-            sem_give(&sem);
-        } else {
-            ignored = ignored + 1u;
-        }
-    }
-}
+static sem_t sem2;
 
 static void led_init(void)
 {
@@ -67,54 +49,84 @@ static void led_init(void)
     GPIOA->PUPDR &= ~GPIO_PUPDR_PUPD5;
 }
 
-static void button_init(void)
+/* The log is shared by W1 and W2, which swap every tick: write it inside a
+   critical section so two entries never take the same slot. */
+static void log_event(uint32_t id, sem_result_t r)
 {
-    RCC->AHB1ENR |= RCC_AHB1ENR_GPIOCEN;
-    GPIOC->MODER &= ~GPIO_MODER_MODER13;         /* PC13 = input */
-    GPIOC->PUPDR &= ~GPIO_PUPDR_PUPDR13;
-    GPIOC->PUPDR |= GPIO_PUPDR_PUPDR13_0;        /* pull-up: released = high */
+    uint32_t m = kernel_enter_critical();
+
+    if (log_n < LOG_N) {
+        log_buf[log_n] = (kernel_ticks() << 8) | (id << 1) | (r == SEM_OK ? 1u : 0u);
+        log_n = log_n + 1u;
+    }
+    kernel_exit_critical(m);
 }
 
-/* Called from task A, not from main(): an edge before kernel_start() would run
-   the handler with no kernel to give to. */
-static void exti_init(void)
+static void entry_w1(void)
 {
-    RCC->APB2ENR |= RCC_APB2ENR_SYSCFGEN;
-
-    SYSCFG->EXTICR[3] &= ~SYSCFG_EXTICR4_EXTI13;
-    SYSCFG->EXTICR[3] |= SYSCFG_EXTICR4_EXTI13_PC;   /* line 13 = port C */
-
-    EXTI->IMR  |= EXTI_IMR_MR13;
-    EXTI->FTSR |= EXTI_FTSR_TR13;                /* falling edge only */
-    EXTI->RTSR &= ~EXTI_RTSR_TR13;
-
-    NVIC_SetPriority(EXTI15_10_IRQn, KERNEL_IRQ_PRIORITY);
-    NVIC_EnableIRQ(EXTI15_10_IRQn);
-}
-
-static void entry_a(void)
-{
-    exti_init();
     for (;;) {
-        sem_take(&sem);
-        GPIOA->ODR ^= GPIO_ODR_OD5;
-        a_toggles = a_toggles + 1u;
+        sem_result_t r = sem_take(&sem, 300u);
+
+        log_event(1u, r);
+        if (r == SEM_OK) {
+            GPIOA->ODR ^= GPIO_ODR_OD5;
+            w1_oks = w1_oks + 1u;
+        } else {
+            w1_timeouts = w1_timeouts + 1u;
+        }
     }
 }
 
-static void entry_c(void)
+static void entry_w2(void)
 {
     for (;;) {
-        c_runs = c_runs + 1u;
+        sem_result_t r = sem_take(&sem, 300u);
+
+        log_event(2u, r);
+        if (r == SEM_OK) {
+            w2_oks = w2_oks + 1u;
+        } else {
+            w2_timeouts = w2_timeouts + 1u;
+        }
+    }
+}
+
+static void entry_g(void)
+{
+    for (;;) {
+        kernel_delay(500u);
+        g_gives = g_gives + 1u;
+        sem_give(&sem);
+        if ((g_gives & 3u) == 0u) {
+            sem_give(&sem2);
+        }
+    }
+}
+
+static void entry_x(void)
+{
+    for (;;) {
+        if (sem_take(&sem2, 0u) == SEM_TIMEOUT) {      /* empty: no wait */
+            x_empty_to = x_empty_to + 1u;
+        }
+        sem_give(&sem2);                               /* store one give */
+        if (sem_take(&sem2, 0u) == SEM_OK) {           /* stored: no wait */
+            x_stored_ok = x_stored_ok + 1u;
+        }
+        if (sem_take(&sem2, KERNEL_WAIT_FOREVER) == SEM_OK) {
+            x_forever_ok = x_forever_ok + 1u;
+        }
     }
 }
 
 int main(void)
 {
     led_init();
-    button_init();
     sem_init(&sem);
-    kernel_task_create(entry_a, 2u);
-    kernel_task_create(entry_c, 1u);
+    sem_init(&sem2);
+    kernel_task_create(entry_w1, 2u);
+    kernel_task_create(entry_w2, 2u);
+    kernel_task_create(entry_g, 1u);
+    kernel_task_create(entry_x, 1u);
     kernel_start();                     /* does not return */
 }

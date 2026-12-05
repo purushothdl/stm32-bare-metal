@@ -11,11 +11,13 @@
  * ready list of its priority, and ready_bitmap has bit p set exactly while
  * list p is not empty. Every BLOCKED task sits in the delayed list, ordered by
  * wake time, soonest first. Every WAITING task sits in the waiters list of the
- * semaphore it waits on (kernel_sem.c). A task is in exactly one list, so one
- * node serves all three; the tick never touches a WAITING task. This file owns
- * the ready lists, the bitmap and the delayed list; kernel_sem.c changes them
- * only through sched_make_ready(), sched_leave_ready() and sched_reschedule()
- * (kernel_private.h). Every tick (1 ms) kernel_tick() wakes the tasks at the front
+ * semaphore it waits on (kernel_sem.c), through its event node; if it waits
+ * with a timeout it ALSO sits in the delayed list, through its state node, and
+ * whichever ends the wait first (a give or the tick) must take it out of the
+ * other list. Otherwise a task is in exactly one list, the state node serving
+ * the ready and delayed lists. This file owns the ready lists, the bitmap and
+ * the delayed list; kernel_sem.c changes them only through the sched_*
+ * functions (kernel_private.h). Every tick (1 ms) kernel_tick() wakes the tasks at the front
  * of the delayed list whose time has come (all of them, a tick can wake
  * several) and picks the most important READY task: the top bit of the
  * bitmap names its priority, the first node of that list is the task. A woken
@@ -78,14 +80,13 @@ void sched_leave_ready(task_t *t)
 
 /* Put t in the delayed list, in wake order. The walk stops at the first task
    that wakes LATER than t, so t lands after tasks with the same wake tick
-   (they wake in the order they blocked). The signed difference keeps the
+   (they wake in the order they were added). The signed difference keeps the
    order right across the 32-bit wrap. */
-static void block_until(task_t *t, uint32_t wake)
+void sched_delay_add(task_t *t, uint32_t ms)
 {
-    sched_leave_ready(t);
+    uint32_t wake = tick_count + ms;
 
     t->wake_tick = wake;
-    t->state = TASK_BLOCKED;
 
     node_t *pos = delayed.next;
     while (pos != &delayed &&
@@ -93,6 +94,11 @@ static void block_until(task_t *t, uint32_t wake)
         pos = pos->next;
     }
     list_insert_before(pos, &t->node);
+}
+
+void sched_delay_remove(task_t *t)
+{
+    list_remove(&t->node);
 }
 
 /* ---- Picking ---------------------------------------------------------- */
@@ -129,7 +135,11 @@ void sched_reschedule(void)
    pick. When nothing is due this is one compare. The loop is needed: two
    tasks can share a wake tick, and waking only the front one would leave the
    other a tick late for good. The signed difference makes the compare correct
-   across the 32-bit wrap. */
+   across the 32-bit wrap.
+   A task waiting on a semaphore with a timeout is in the delayed list too:
+   when its time comes first, it must also leave the waiters list, or a later
+   give would find it there and wake a task that is not waiting. It is marked
+   timed out, so its sem_take can say so. */
 void kernel_tick(void)
 {
     tick_count++;
@@ -140,6 +150,11 @@ void kernel_tick(void)
             break;                     /* the front is not due, nor is anyone behind it */
         }
         list_remove(&t->node);
+        if (t->timed) {
+            list_remove(&t->event_node);
+            t->timed = 0u;
+            t->timed_out = 1u;
+        }
         sched_make_ready(t);
     }
     sched_reschedule();
@@ -164,6 +179,7 @@ void kernel_task_create(void (*entry)(void), uint8_t priority)
     tasks[task_count].sp = port_stack_init(stacks[task_count], STACK_WORDS, entry);
     tasks[task_count].priority = priority;
     tasks[task_count].node.owner = &tasks[task_count];
+    tasks[task_count].event_node.owner = &tasks[task_count];
     task_count++;
 }
 
@@ -184,7 +200,9 @@ void kernel_delay(uint32_t ms)
 
     uint32_t m = port_enter_critical();
 
-    block_until(current_task, tick_count + ms);
+    sched_leave_ready(current_task);
+    current_task->state = TASK_BLOCKED;
+    sched_delay_add(current_task, ms);
     sched_reschedule();
     port_exit_critical(m);
 
@@ -225,6 +243,7 @@ void kernel_start(void)
     idle_task.sp = port_stack_init(idle_stack, STACK_WORDS, idle_entry);
     idle_task.priority = 0u;
     idle_task.node.owner = &idle_task;
+    idle_task.event_node.owner = &idle_task;
     sched_make_ready(&idle_task);
 
     for (unsigned i = 0u; i < task_count; i++) {

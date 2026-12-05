@@ -61,10 +61,20 @@ typedef struct {
 /* Start empty: count 0, nobody waiting. */
 void sem_init(sem_t *s);
 
-/* If a give is stored, consume it and return. Otherwise sleep until a give
-   wakes this task. No timeout: it can wait forever. Never call it from an
+/* How a sem_take ended. */
+typedef enum { SEM_OK, SEM_TIMEOUT } sem_result_t;
+
+/* Wait for the longest time that means "no timeout". */
+#define KERNEL_WAIT_FOREVER 0xFFFFFFFFu
+
+/* If a give is stored, consume it and return SEM_OK. Otherwise wait at most
+   `ms` for a give: SEM_OK if one woke this task, SEM_TIMEOUT if the time ran
+   out first (a give arriving after that is stored for the next take, not
+   lost). ms == 0 never waits; KERNEL_WAIT_FOREVER waits with no
+   limit; a longer ms than KERNEL_MAX_DELAY_MS is cut to it. As with
+   kernel_delay, the real time is between ms-1 and ms. Never call it from an
    interrupt, from the idle task or inside a critical section. */
-void sem_take(sem_t *s);
+sem_result_t sem_take(sem_t *s, uint32_t ms);
 
 /* Signal. Wakes the most important waiter, or stores one give. Callable from
    a task, or from an interrupt handler whose priority is

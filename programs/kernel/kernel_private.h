@@ -7,8 +7,9 @@
 /* Shared by kernel.c (the scheduler) and port_cm4.c (the context switch). Not
    for applications: they include kernel.h only. */
 
-/* BLOCKED = waiting for a time (in the delayed list); WAITING = waiting for a
-   signal (in the waiters list of a semaphore). */
+/* BLOCKED = waiting for a time only (in the delayed list); WAITING = waiting
+   for a signal (in the waiters list of a semaphore), and also in the delayed
+   list when it waits with a timeout. */
 typedef enum { TASK_READY, TASK_BLOCKED, TASK_WAITING } task_state_t;
 
 /* One record per task. sp must stay the FIRST member: the PendSV assembly
@@ -16,10 +17,13 @@ typedef enum { TASK_READY, TASK_BLOCKED, TASK_WAITING } task_state_t;
    port_cm4.c). */
 typedef struct {
     uint32_t *sp;                       /* saved PSP, valid while NOT running */
-    volatile task_state_t state;        /* READY or BLOCKED */
+    volatile task_state_t state;        /* READY, BLOCKED or WAITING */
     uint8_t priority;                   /* higher number = more important; idle is 0 */
-    volatile uint32_t wake_tick;        /* tick at which a BLOCKED task wakes */
-    node_t node;                        /* its one list: ready, delayed or a semaphore's waiters */
+    volatile uint8_t timed;             /* WAITING with a timeout: node is in the delayed list too */
+    volatile uint8_t timed_out;         /* set by the tick when the timeout ended a wait */
+    volatile uint32_t wake_tick;        /* tick at which a BLOCKED or timed WAITING task wakes */
+    node_t node;                        /* state node: the ready list, or the delayed list */
+    node_t event_node;                  /* event node: a semaphore's waiters while WAITING */
 } task_t;
 
 /* Not static, and named in the PendSV assembly. volatile: they change inside
@@ -50,5 +54,13 @@ void sched_leave_ready(task_t *t);
 /* Choose the most important READY task, and ask for a swap if it is not the
    running one. Call it after any change that could alter that choice. */
 void sched_reschedule(void);
+
+/* Put t in the delayed list to wake `ms` ticks from now (sorted by wake time,
+   equals in the order added). t must already be out of its ready list; the
+   caller sets its state. */
+void sched_delay_add(task_t *t, uint32_t ms);
+
+/* Take t out of the delayed list. The caller then makes it ready. */
+void sched_delay_remove(task_t *t);
 
 #endif
