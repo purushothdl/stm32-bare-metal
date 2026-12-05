@@ -101,6 +101,64 @@ void sched_delay_remove(task_t *t)
     list_remove(&t->node);
 }
 
+/* ---- Waiting on an event (used by kernel_sem.c, later the queue) ------ */
+
+/* The running task waits on `list`, an event list. It goes in through its
+   event node, most important first; the walk stops at the first waiter LESS
+   important than it, so equals stay in the order they began to wait. With a
+   timeout it is also in the delayed list. Then the pick runs: the task is out
+   of its ready list, so it cannot be chosen, and the swap it asks for stays
+   pending until the caller's critical section ends. */
+void sched_wait_on(node_t *list, uint32_t ms)
+{
+    task_t *t = current_task;
+
+    sched_leave_ready(t);
+    t->state = TASK_WAITING;
+    t->timed_out = 0u;
+
+    node_t *pos = list->next;
+    while (pos != list && ((task_t *)pos->owner)->priority >= t->priority) {
+        pos = pos->next;
+    }
+    list_insert_before(pos, &t->event_node);
+
+    if (ms != KERNEL_WAIT_FOREVER) {
+        if (ms > KERNEL_MAX_DELAY_MS) {
+            ms = KERNEL_MAX_DELAY_MS;
+        }
+        t->timed = 1u;
+        sched_delay_add(t, ms);
+    }
+    sched_reschedule();
+}
+
+/* End the wait of the first task on `list` (not empty): out of the list, out
+   of the delayed list if it waits with a timeout, READY. The caller runs
+   sched_reschedule() when it is done waking. */
+task_t *sched_wake_first(node_t *list)
+{
+    task_t *t = (task_t *)list->next->owner;
+
+    list_remove(&t->event_node);
+    if (t->timed) {
+        sched_delay_remove(t);         /* its timeout must not wake it a second time */
+        t->timed = 0u;
+    }
+    sched_make_ready(t);
+    return t;
+}
+
+/* The wait loop, after the critical section: stay until a wake has made the
+   task READY and it has run again (the swap might not happen before the next
+   instruction). Returns 1 if the tick ended the wait, 0 if an event did. */
+uint8_t sched_wait_end(void)
+{
+    while (current_task->state == TASK_WAITING) {
+    }
+    return current_task->timed_out;
+}
+
 /* ---- Picking ---------------------------------------------------------- */
 
 /* The first task of the most important non-empty list, moved to the back so

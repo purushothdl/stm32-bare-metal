@@ -63,4 +63,21 @@ void sched_delay_add(task_t *t, uint32_t ms);
 /* Take t out of the delayed list. The caller then makes it ready. */
 void sched_delay_remove(task_t *t);
 
+/* The running task starts waiting on `list` (an event list: a semaphore's
+   waiters, a queue's senders or receivers), for at most `ms` ticks
+   (KERNEL_WAIT_FOREVER = no limit; longer than KERNEL_MAX_DELAY_MS is cut).
+   Leaves the ready list, becomes WAITING, joins the list most important
+   first, joins the delayed list if timed, and reschedules. Call it inside a
+   critical section, then exit the section and call sched_wait_end(). */
+void sched_wait_on(node_t *list, uint32_t ms);
+
+/* End the wait of the first task on `list`, which must not be empty: it
+   leaves the list (and the delayed list if timed) and becomes READY. Returns
+   it. Call sched_reschedule() afterwards. */
+task_t *sched_wake_first(node_t *list);
+
+/* After the critical section: wait until the task has been woken and run
+   again. Returns 1 if the timeout ended the wait, 0 if an event did. */
+uint8_t sched_wait_end(void);
+
 #endif
