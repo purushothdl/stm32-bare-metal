@@ -54,7 +54,7 @@ task_t *volatile current_task;
 task_t *volatile next_task;
 
 static volatile uint32_t tick_count;
-static volatile uint32_t idle_count;   /* how often idle woke from WFI */
+static volatile uint32_t idle_count;   /* sleeps in idle that a tick ended */
 
 /* ---- State changes (the only places the lists and the bitmap change) --- */
 
@@ -281,12 +281,19 @@ void kernel_exit_critical(uint32_t saved)
 /* ---- Idle and start --------------------------------------------------- */
 
 /* Runs when nothing else can. WFI sleeps the core until an interrupt (the
-   next tick at the latest), so a waiting system does not burn the CPU. */
+   next tick at the latest), so a waiting system does not burn the CPU.
+   idle_count counts sleeps that a tick ended. A debug halt also ends WFI
+   (PM0214 3.11.12) without a tick, so a plain count rose by one for every
+   halt of the debugger; comparing tick_count before and after leaves those out. */
 static void idle_entry(void)
 {
     for (;;) {
-        idle_count = idle_count + 1u;
+        uint32_t before = tick_count;
+
         __WFI();
+        if (tick_count != before) {
+            idle_count = idle_count + 1u;
+        }
     }
 }
 
