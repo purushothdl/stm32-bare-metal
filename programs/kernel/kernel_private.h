@@ -23,7 +23,8 @@ typedef struct {
     volatile uint8_t timed_out;         /* set by the tick when the timeout ended a wait */
     volatile uint32_t wake_tick;        /* tick at which a BLOCKED or timed WAITING task wakes */
     node_t node;                        /* state node: the ready list, or the delayed list */
-    node_t event_node;                  /* event node: a semaphore's waiters while WAITING */
+    node_t event_node;                  /* event node: a semaphore's or queue's wait list while WAITING */
+    void *xfer;                         /* WAITING on a queue: where the item goes (receiver) or comes from (sender) */
 } task_t;
 
 /* Not static, and named in the PendSV assembly. volatile: they change inside
@@ -37,7 +38,7 @@ void kernel_tick(void);
 
 /*
  * What the scheduler (kernel.c) offers the files that block and wake tasks
- * (kernel_sem.c now; the queue and mutex of step 8 later).
+ * (kernel_sem.c, kernel_queue.c; the mutex later).
  *
  * Contract: call these only inside a critical section, or from the tick. They
  * are the only code that touches the ready lists and the bitmap.

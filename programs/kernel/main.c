@@ -1,43 +1,46 @@
 #include "stm32f4xx.h"
 #include "kernel.h"
+#include "kernel_queue.h"
 
 /*
- * Step 8a, second test: several timed waiters on one semaphore, ms == 0 and
- * KERNEL_WAIT_FOREVER.
+ * Step 8b: the queue, two tests in one program.
  *
- * W1 and W2 (priority 2, the same) both call sem_take(&sem, 300) in a loop.
- * They wait on the SAME semaphore with the SAME timeout, so while both wait
- * they are in the waiters list in the order they began to wait, and in the
- * delayed list the same way. Each ending of a wait is logged with its tick.
- * G (priority 1) sleeps 500 ms, then gives sem; every 4th time it also gives
- * sem2.
- * X (priority 1) tests the other two kinds of wait on sem2: ms == 0 on an
- * empty semaphore (must say SEM_TIMEOUT at once), a give then ms == 0 (must
- * say SEM_OK at once), then KERNEL_WAIT_FOREVER until G's give.
+ * Test 1, fill and block. P (priority 2) sends an item to q1 every 100 ms,
+ * waiting at most 50 ms for room. C (priority 1) receives, then sleeps 300 ms,
+ * so the 4-slot queue fills, P blocks, and some sends time out. An item is
+ * 12 bytes: seq, ~seq, seq * 7 + 1; seq counts every ATTEMPT, so a timed-out
+ * send leaves a gap.
+ * Contract: C sees strictly increasing seq; no item is corrupted (c_bad 0);
+ * every gap in what C sees is a send that timed out, so
+ *   p_ok + p_drops == seq attempted,  c_recv + q1.count (+1 if P waits) == p_ok.
  *
- * Contract: a give wakes the FIRST waiter, the one that has waited longest
- * (equal priority); W1 before W2 on a tie. A timeout wakes both when both
- * are due on the same tick, W1 first. log_buf holds the first LOG_N events:
- * (tick << 8) | (task id << 1) | (1 if SEM_OK, 0 if SEM_TIMEOUT).
- * x_empty_to and x_stored_ok each count once per X loop, x_forever_ok once
- * per wake from G, so they stay within 1 of each other.
+ * Test 2, hand-off and order. R1 and R2 (priority 1) both wait forever on an
+ * empty q2; P also sends a counter to q2 every cycle (ms 0). Each item goes
+ * straight to the longest-waiting receiver, so they alternate: R1, R2, R1, ...
+ * log_buf[i] = (value << 4) | receiver id, for the first LOG_N items.
  *
- * No busy task: idle runs between events.
- *
- * Read with the debugger: log_n, log_buf, the counters, sem, sem2, the delayed
- * list and the task records (tasks in creation order: W1, W2, G, X).
+ * Read with the debugger: the counters, q1, q2, log_n, log_buf and the task
+ * records (tasks in creation order: P, C, R1, R2).
  */
 
-#define LOG_N 64u
+#define LOG_N 32u
 
+typedef struct {
+    uint32_t seq;
+    uint32_t inv;
+    uint32_t mix;
+} item_t;
+
+static item_t q1_buf[4];
+static uint32_t q2_buf[4];
+static queue_t q1;
+static queue_t q2;
+
+static volatile uint32_t p_attempts, p_ok, p_drops, q2_drops;
+static volatile uint32_t c_recv, c_bad, c_gaps, c_last, c_seen_any;
+static volatile uint32_t r1_n, r2_n;
 static volatile uint32_t log_buf[LOG_N];
 static volatile uint32_t log_n;
-static volatile uint32_t w1_oks, w1_timeouts;
-static volatile uint32_t w2_oks, w2_timeouts;
-static volatile uint32_t g_gives;
-static volatile uint32_t x_empty_to, x_stored_ok, x_forever_ok;
-static sem_t sem;
-static sem_t sem2;
 
 static void led_init(void)
 {
@@ -49,84 +52,94 @@ static void led_init(void)
     GPIOA->PUPDR &= ~GPIO_PUPDR_PUPD5;
 }
 
-/* The log is shared by W1 and W2, which swap every tick: write it inside a
-   critical section so two entries never take the same slot. */
-static void log_event(uint32_t id, sem_result_t r)
+static void entry_p(void)
+{
+    uint32_t n2 = 0u;
+
+    for (;;) {
+        item_t it;
+
+        it.seq = p_attempts;
+        it.inv = ~it.seq;
+        it.mix = it.seq * 7u + 1u;
+        p_attempts = p_attempts + 1u;
+        if (queue_send(&q1, &it, 50u) == QUEUE_OK) {
+            p_ok = p_ok + 1u;
+        } else {
+            p_drops = p_drops + 1u;
+        }
+        if (queue_send(&q2, &n2, 0u) == QUEUE_OK) {
+            n2 = n2 + 1u;
+        } else {
+            q2_drops = q2_drops + 1u;
+        }
+        kernel_delay(100u);
+    }
+}
+
+static void entry_c(void)
+{
+    for (;;) {
+        item_t it;
+
+        (void)queue_receive(&q1, &it, KERNEL_WAIT_FOREVER);
+        if (it.inv != ~it.seq || it.mix != it.seq * 7u + 1u) {
+            c_bad = c_bad + 1u;
+        }
+        if (c_seen_any != 0u && it.seq <= c_last) {
+            c_bad = c_bad + 1u;                 /* not increasing */
+        } else {
+            c_gaps = c_gaps + (it.seq - (c_seen_any != 0u ? c_last + 1u : 0u));
+        }
+        c_last = it.seq;
+        c_seen_any = 1u;
+        c_recv = c_recv + 1u;
+        GPIOA->ODR ^= GPIO_ODR_OD5;
+        kernel_delay(300u);
+    }
+}
+
+static void log_item(uint32_t id, uint32_t v)
 {
     uint32_t m = kernel_enter_critical();
 
     if (log_n < LOG_N) {
-        log_buf[log_n] = (kernel_ticks() << 8) | (id << 1) | (r == SEM_OK ? 1u : 0u);
+        log_buf[log_n] = (v << 4) | id;
         log_n = log_n + 1u;
     }
     kernel_exit_critical(m);
 }
 
-static void entry_w1(void)
+static void entry_r1(void)
 {
     for (;;) {
-        sem_result_t r = sem_take(&sem, 300u);
+        uint32_t v;
 
-        log_event(1u, r);
-        if (r == SEM_OK) {
-            GPIOA->ODR ^= GPIO_ODR_OD5;
-            w1_oks = w1_oks + 1u;
-        } else {
-            w1_timeouts = w1_timeouts + 1u;
-        }
+        (void)queue_receive(&q2, &v, KERNEL_WAIT_FOREVER);
+        log_item(1u, v);
+        r1_n = r1_n + 1u;
     }
 }
 
-static void entry_w2(void)
+static void entry_r2(void)
 {
     for (;;) {
-        sem_result_t r = sem_take(&sem, 300u);
+        uint32_t v;
 
-        log_event(2u, r);
-        if (r == SEM_OK) {
-            w2_oks = w2_oks + 1u;
-        } else {
-            w2_timeouts = w2_timeouts + 1u;
-        }
-    }
-}
-
-static void entry_g(void)
-{
-    for (;;) {
-        kernel_delay(500u);
-        g_gives = g_gives + 1u;
-        sem_give(&sem);
-        if ((g_gives & 3u) == 0u) {
-            sem_give(&sem2);
-        }
-    }
-}
-
-static void entry_x(void)
-{
-    for (;;) {
-        if (sem_take(&sem2, 0u) == SEM_TIMEOUT) {      /* empty: no wait */
-            x_empty_to = x_empty_to + 1u;
-        }
-        sem_give(&sem2);                               /* store one give */
-        if (sem_take(&sem2, 0u) == SEM_OK) {           /* stored: no wait */
-            x_stored_ok = x_stored_ok + 1u;
-        }
-        if (sem_take(&sem2, KERNEL_WAIT_FOREVER) == SEM_OK) {
-            x_forever_ok = x_forever_ok + 1u;
-        }
+        (void)queue_receive(&q2, &v, KERNEL_WAIT_FOREVER);
+        log_item(2u, v);
+        r2_n = r2_n + 1u;
     }
 }
 
 int main(void)
 {
     led_init();
-    sem_init(&sem);
-    sem_init(&sem2);
-    kernel_task_create(entry_w1, 2u);
-    kernel_task_create(entry_w2, 2u);
-    kernel_task_create(entry_g, 1u);
-    kernel_task_create(entry_x, 1u);
+    queue_init(&q1, q1_buf, sizeof(item_t), 4u);
+    queue_init(&q2, q2_buf, sizeof(uint32_t), 4u);
+    kernel_task_create(entry_p, 2u);
+    kernel_task_create(entry_c, 1u);
+    kernel_task_create(entry_r1, 1u);
+    kernel_task_create(entry_r2, 1u);
     kernel_start();                     /* does not return */
 }

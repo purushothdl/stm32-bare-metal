@@ -1,4 +1,5 @@
 #include "kernel.h"
+#include "kernel_sem.h"
 #include "kernel_private.h"
 #include "port.h"
 
