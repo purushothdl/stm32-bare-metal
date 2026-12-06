@@ -19,7 +19,7 @@
  * wait on are in kernel_sem.h and kernel_queue.h; include what you use.
  */
 
-#define KERNEL_MAX_TASKS 4u            /* application tasks, idle not counted */
+#define KERNEL_MAX_TASKS 6u            /* application tasks, idle not counted */
 
 #define KERNEL_PRIORITIES 8u           /* priorities 0 to 7; 0 is the idle task's */
 
