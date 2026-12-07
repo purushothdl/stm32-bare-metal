@@ -15,7 +15,7 @@ typedef enum { TASK_READY, TASK_BLOCKED, TASK_WAITING } task_state_t;
 /* One record per task. sp must stay the FIRST member: the PendSV assembly
    reads and writes it at offset 0 of the task pointer (checked in
    port_cm4.c). */
-typedef struct {
+typedef struct task {
     uint32_t *sp;                       /* saved PSP, valid while NOT running */
     volatile task_state_t state;        /* READY, BLOCKED or WAITING */
     uint8_t priority;                   /* higher number = more important; idle is 0 */

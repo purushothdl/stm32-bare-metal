@@ -16,7 +16,8 @@
  * use them, nor call delay_ms()/delay_us(), which take over SysTick.
  *
  * This header is the core: tasks, time, critical sections. The things tasks
- * wait on are in kernel_sem.h and kernel_queue.h; include what you use.
+ * wait on are in kernel_sem.h, kernel_queue.h and kernel_mutex.h; include what
+ * you use.
  */
 
 #define KERNEL_MAX_TASKS 6u            /* application tasks, idle not counted */
