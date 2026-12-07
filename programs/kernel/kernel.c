@@ -159,6 +159,22 @@ uint8_t sched_wait_end(void)
     return current_task->timed_out;
 }
 
+/* Change t's effective priority. If READY, move it between ready lists so the
+   bitmap stays exact. */
+void sched_set_priority(task_t *t, uint8_t new_priority)
+{
+    if (t->priority == new_priority) {
+        return;
+    }
+    if (t->state == TASK_READY) {
+        sched_leave_ready(t);
+        t->priority = new_priority;
+        sched_make_ready(t);
+    } else {
+        t->priority = new_priority;
+    }
+}
+
 /* ---- Picking ---------------------------------------------------------- */
 
 /* The first task of the most important non-empty list, moved to the back so
@@ -236,6 +252,7 @@ void kernel_task_create(void (*entry)(void), uint8_t priority)
     }
     tasks[task_count].sp = port_stack_init(stacks[task_count], STACK_WORDS, entry);
     tasks[task_count].priority = priority;
+    tasks[task_count].base_priority = priority;
     tasks[task_count].node.owner = &tasks[task_count];
     tasks[task_count].event_node.owner = &tasks[task_count];
     task_count++;
@@ -307,6 +324,7 @@ void kernel_start(void)
 
     idle_task.sp = port_stack_init(idle_stack, STACK_WORDS, idle_entry);
     idle_task.priority = 0u;
+    idle_task.base_priority = 0u;
     idle_task.node.owner = &idle_task;
     idle_task.event_node.owner = &idle_task;
     sched_make_ready(&idle_task);

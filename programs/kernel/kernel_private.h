@@ -18,7 +18,8 @@ typedef enum { TASK_READY, TASK_BLOCKED, TASK_WAITING } task_state_t;
 typedef struct task {
     uint32_t *sp;                       /* saved PSP, valid while NOT running */
     volatile task_state_t state;        /* READY, BLOCKED or WAITING */
-    uint8_t priority;                   /* higher number = more important; idle is 0 */
+    uint8_t priority;                   /* effective priority; higher = more important; idle is 0 */
+    uint8_t base_priority;              /* original priority from kernel_task_create() */
     volatile uint8_t timed;             /* WAITING with a timeout: node is in the delayed list too */
     volatile uint8_t timed_out;         /* set by the tick when the timeout ended a wait */
     volatile uint32_t wake_tick;        /* tick at which a BLOCKED or timed WAITING task wakes */
@@ -80,5 +81,12 @@ task_t *sched_wake_first(node_t *list);
 /* After the critical section: wait until the task has been woken and run
    again. Returns 1 if the timeout ended the wait, 0 if an event did. */
 uint8_t sched_wait_end(void);
+
+/* Change t's effective priority to new_priority (used by priority inheritance).
+   If t is READY, moves it to the new ready list and updates ready_bitmap.
+   Does not re-sort event wait lists (chains are not handled yet). Call inside
+   a critical section, then call sched_reschedule() if the best task may have
+   changed. */
+void sched_set_priority(task_t *t, uint8_t new_priority);
 
 #endif

@@ -3,7 +3,7 @@
 #include "kernel_mutex.h"
 
 /*
- * Step 9a: mutex without priority inheritance — reproducing priority inversion.
+ * Step 9b: mutex WITH priority inheritance — same L, M, H schedule as 9a.
  *
  * Three tasks on a 500 ms repeating schedule:
  *   L (priority 1) wakes at +0 ms, locks `mtx`, does ~50 ms of CPU work,
@@ -13,9 +13,10 @@
  *   M (priority 2) wakes at +40 ms, does ~200 ms of unrelated CPU work (never
  *                  touches `mtx`).
  *
- * Without priority inheritance: when M wakes at +40 ms, it outranks L and
- * preempts it for ~200 ms while H is stuck waiting for L to release `mtx`.
- * Watch `h_wait_ms`, `h_wait_max` and `m_during_h` in the debugger.
+ * With priority inheritance: when H blocks at +20 ms, L inherits priority 3.
+ * When M wakes at +40 ms, it cannot preempt L, so L finishes at ~50 ms, drops
+ * back to priority 1, and hands `mtx` to H. H waits only ~30 ms and M runs
+ * after H finishes (`m_during_h == 0`).
  */
 
 #define PERIOD_MS     500u
