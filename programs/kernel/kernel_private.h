@@ -26,7 +26,8 @@ typedef struct task {
     node_t node;                        /* state node: the ready list, or the delayed list */
     node_t event_node;                  /* event node: a semaphore's, queue's or mutex's wait list */
     node_t owned_mutexes;               /* list of mutexes this task currently holds */
-    void *waiting_mutex;                /* non-NULL while WAITING on a mutex (for timeout recompute) */
+    node_t *waiting_list;               /* event wait list this task is in while WAITING */
+    void *waiting_mutex;                /* non-NULL while WAITING on a mutex (for chain & timeout) */
     void *xfer;                         /* WAITING on a queue: where the item goes (receiver) or comes from (sender) */
 } task_t;
 
@@ -86,9 +87,9 @@ uint8_t sched_wait_end(void);
 
 /* Change t's effective priority to new_priority (used by priority inheritance).
    If t is READY, moves it to the new ready list and updates ready_bitmap.
-   Does not re-sort event wait lists (chains are not handled yet). Call inside
-   a critical section, then call sched_reschedule() if the best task may have
-   changed. */
+   If t is WAITING in an event list, re-sorts it there so the head stays the
+   highest-priority waiter. Call inside a critical section, then call
+   sched_reschedule() if the best task may have changed. */
 void sched_set_priority(task_t *t, uint8_t new_priority);
 
 /* Called by kernel_tick() when a task times out while waiting on a mutex

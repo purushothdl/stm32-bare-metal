@@ -3,43 +3,33 @@
 #include "kernel_mutex.h"
 
 /*
- * Step 9c part 1: two checks in one program.
+ * Step 9c part 2: transitive priority inheritance chain (H -> m1 -> L1 -> m2 -> L2).
  *
- * Test 1 — multiple mutexes held at once (t = 0..100 ms):
- *   L (prio 1) locks m1 and m2, does busy work.
- *   H (prio 3) wakes at t = 10 ms and blocks on m1 -> L boosts 1 -> 3.
- *   M (prio 2) wakes at t = 20 ms and blocks on m2 -> L stays 3.
- *   At t = 30 ms, L unlocks m2 (waking M), then does 20 ms more work while
- *   still holding m1. Because L still holds m1 for H, L must STAY at prio 3,
- *   so M (prio 2) must NOT preempt L before L unlocks m1 (`t1_m_preempted == 0`).
- *   At t = 50 ms, L unlocks m1 -> L drops to prio 1, H runs first, then M.
+ * Repeating 500 ms schedule with four tasks:
+ *   L2 (prio 1) wakes at +0 ms, locks m2, does 60 ms of busy work, unlocks m2.
+ *   L1 (prio 2) wakes at +10 ms, locks m1, then blocks on m2 (boosting L2: 1 -> 2).
+ *               Once it gets m2, does 10 ms of busy work, unlocks m2, unlocks m1.
+ *   H  (prio 4) wakes at +20 ms, blocks on m1. That must boost L1 (2 -> 4),
+ *               re-sort L1 in m2.waiters, AND propagate to L2 (2 -> 4).
+ *   M  (prio 3) wakes at +30 ms, does 200 ms of unrelated busy work (never
+ *               touches m1 or m2).
  *
- * Test 2 — boosted waiter times out (t = 200..400 ms):
- *   L (prio 1) locks m1 at t = 200 ms and does 120 ms of busy work.
- *   H (prio 3) wakes at t = 210 ms and calls mutex_lock(&m1, 30) -> L boosts 1 -> 3.
- *   M (prio 2) wakes at t = 220 ms (unrelated work) -> blocked behind boosted L.
- *   At t = 240 ms, H times out (`t2_h_res == MUTEX_TIMEOUT`). kernel_tick()
- *   calls mutex_on_timeout(H) -> L immediately drops 3 -> 1 -> M preempts L
- *   right at t ≈ 240 ms (`t2_m_ran_at ≈ 240`), ~80 ms before L finishes
- *   (`t2_l_done_at ≈ 360`, after M's 40 ms job + L's remaining 80 ms).
+ * Without chains: L2 stays at prio 2, so M (prio 3) preempts L2 for 200 ms and
+ * H waits ~250 ms (`m_during_h == m_runs`).
+ * With chains: L2 inherits prio 4 through L1, so M cannot preempt L2 or L1.
+ * L2 finishes at ~60 ms, L1 finishes at ~70 ms, H gets m1 at ~70 ms
+ * (`h_wait_ms ≈ 50 ms`, `m_during_h == 0`), and M runs afterwards.
  */
 
-#define LOOPS_PER_MS 4000u
+#define PERIOD_MS     500u
+#define LOOPS_PER_MS  4000u
 
 static mutex_t m1, m2;
 
-/* Test 1 results */
-static volatile uint32_t t1_l_holds_m1;
-static volatile uint32_t t1_m_preempted;
-static volatile uint32_t t1_order;      /* expected 0x32: H (3) ran, then M (2) */
-static volatile uint32_t t1_done;
-
-/* Test 2 results */
-static volatile uint32_t t2_h_res = 99u;
-static volatile uint32_t t2_h_wait_ms;
-static volatile uint32_t t2_m_ran_at;
-static volatile uint32_t t2_l_done_at;
-static volatile uint32_t t2_done;
+static volatile uint32_t l2_runs, l1_runs, m_runs, h_runs;
+static volatile uint32_t h_waiting;
+static volatile uint32_t m_during_h;
+static volatile uint32_t h_wait_ms, h_wait_max;
 
 static void led_init(void)
 {
@@ -69,70 +59,77 @@ static void delay_until(uint32_t target)
     }
 }
 
-static void entry_l(void)
+static void entry_l2(void)
 {
-    /* Test 1 */
-    (void)mutex_lock(&m1, KERNEL_WAIT_FOREVER);
-    t1_l_holds_m1 = 1u;
-    (void)mutex_lock(&m2, KERNEL_WAIT_FOREVER);
-    busy_ms(30u);                       /* H blocks on m1 at 10 ms, M on m2 at 20 ms */
-    mutex_unlock(&m2);                  /* M wakes, but L still holds m1 -> stays prio 3 */
-    busy_ms(20u);                       /* M must NOT run during this window */
-    t1_l_holds_m1 = 0u;
-    mutex_unlock(&m1);                  /* L drops to prio 1; H runs, then M */
-    t1_done = 1u;
-
-    /* Test 2 */
-    delay_until(200u);
-    (void)mutex_lock(&m1, KERNEL_WAIT_FOREVER);
-    busy_ms(120u);                      /* H waits 210..240 then times out; M preempts at 240 */
-    t2_l_done_at = kernel_ticks();
-    mutex_unlock(&m1);
-    t2_done = 1u;
+    uint32_t next = 0u;
 
     for (;;) {
-        GPIOA->ODR ^= GPIO_ODR_OD5;
-        kernel_delay(500u);
+        (void)mutex_lock(&m2, KERNEL_WAIT_FOREVER);
+        busy_ms(60u);
+        mutex_unlock(&m2);
+        l2_runs = l2_runs + 1u;
+
+        next = next + PERIOD_MS;
+        delay_until(next);
+    }
+}
+
+static void entry_l1(void)
+{
+    uint32_t next = 10u;
+
+    for (;;) {
+        delay_until(next);
+        (void)mutex_lock(&m1, KERNEL_WAIT_FOREVER);
+        (void)mutex_lock(&m2, KERNEL_WAIT_FOREVER);
+        busy_ms(10u);
+        mutex_unlock(&m2);
+        mutex_unlock(&m1);
+        l1_runs = l1_runs + 1u;
+
+        next = next + PERIOD_MS;
     }
 }
 
 static void entry_m(void)
 {
-    /* Test 1 */
-    delay_until(20u);
-    (void)mutex_lock(&m2, KERNEL_WAIT_FOREVER);
-    if (t1_l_holds_m1 != 0u) {
-        t1_m_preempted = 1u;
-    }
-    t1_order = (t1_order << 4) | 2u;
-    mutex_unlock(&m2);
-
-    /* Test 2 */
-    delay_until(220u);
-    t2_m_ran_at = kernel_ticks();       /* expected ~240 (right when H times out) */
-    busy_ms(40u);
+    uint32_t next = 30u;
 
     for (;;) {
-        kernel_delay(1000u);
+        delay_until(next);
+        if (h_waiting != 0u) {
+            m_during_h = m_during_h + 1u;
+        }
+        busy_ms(200u);
+        m_runs = m_runs + 1u;
+
+        next = next + PERIOD_MS;
     }
 }
 
 static void entry_h(void)
 {
-    /* Test 1 */
-    delay_until(10u);
-    (void)mutex_lock(&m1, KERNEL_WAIT_FOREVER);
-    t1_order = (t1_order << 4) | 3u;
-    mutex_unlock(&m1);
-
-    /* Test 2 */
-    delay_until(210u);
-    uint32_t t0 = kernel_ticks();
-    t2_h_res = (uint32_t)mutex_lock(&m1, 30u);
-    t2_h_wait_ms = kernel_ticks() - t0;
+    uint32_t next = 20u;
 
     for (;;) {
-        kernel_delay(1000u);
+        delay_until(next);
+
+        uint32_t t0 = kernel_ticks();
+        h_waiting = 1u;
+        (void)mutex_lock(&m1, KERNEL_WAIT_FOREVER);
+        h_waiting = 0u;
+
+        uint32_t wait = kernel_ticks() - t0;
+        h_wait_ms = wait;
+        if (wait > h_wait_max) {
+            h_wait_max = wait;
+        }
+
+        mutex_unlock(&m1);
+        GPIOA->ODR ^= GPIO_ODR_OD5;
+        h_runs = h_runs + 1u;
+
+        next = next + PERIOD_MS;
     }
 }
 
@@ -141,8 +138,9 @@ int main(void)
     led_init();
     mutex_init(&m1);
     mutex_init(&m2);
-    kernel_task_create(entry_l, 1u);
-    kernel_task_create(entry_m, 2u);
-    kernel_task_create(entry_h, 3u);
+    kernel_task_create(entry_l2, 1u);
+    kernel_task_create(entry_l1, 2u);
+    kernel_task_create(entry_m, 3u);
+    kernel_task_create(entry_h, 4u);
     kernel_start();                     /* does not return */
 }

@@ -103,6 +103,19 @@ void sched_delay_remove(task_t *t)
 
 /* ---- Waiting on an event (used by kernel_sem.c, later the queue) ------ */
 
+/* Insert t into an event wait list, most important first (equals in arrival
+   order). Used by sched_wait_on() and by sched_set_priority() when a waiting
+   task's effective priority changes. */
+static void event_list_insert(node_t *list, task_t *t)
+{
+    node_t *pos = list->next;
+
+    while (pos != list && ((task_t *)pos->owner)->priority >= t->priority) {
+        pos = pos->next;
+    }
+    list_insert_before(pos, &t->event_node);
+}
+
 /* The running task waits on `list`, an event list. It goes in through its
    event node, most important first; the walk stops at the first waiter LESS
    important than it, so equals stay in the order they began to wait. With a
@@ -116,12 +129,8 @@ void sched_wait_on(node_t *list, uint32_t ms)
     sched_leave_ready(t);
     t->state = TASK_WAITING;
     t->timed_out = 0u;
-
-    node_t *pos = list->next;
-    while (pos != list && ((task_t *)pos->owner)->priority >= t->priority) {
-        pos = pos->next;
-    }
-    list_insert_before(pos, &t->event_node);
+    t->waiting_list = list;
+    event_list_insert(list, t);
 
     if (ms != KERNEL_WAIT_FOREVER) {
         if (ms > KERNEL_MAX_DELAY_MS) {
@@ -141,6 +150,7 @@ task_t *sched_wake_first(node_t *list)
     task_t *t = (task_t *)list->next->owner;
 
     list_remove(&t->event_node);
+    t->waiting_list = NULL;
     if (t->timed) {
         sched_delay_remove(t);         /* its timeout must not wake it a second time */
         t->timed = 0u;
@@ -160,7 +170,8 @@ uint8_t sched_wait_end(void)
 }
 
 /* Change t's effective priority. If READY, move it between ready lists so the
-   bitmap stays exact. */
+   bitmap stays exact. If WAITING in an event list, re-sort it so the front of
+   that wait list stays the most important waiter. */
 void sched_set_priority(task_t *t, uint8_t new_priority)
 {
     if (t->priority == new_priority) {
@@ -170,6 +181,10 @@ void sched_set_priority(task_t *t, uint8_t new_priority)
         sched_leave_ready(t);
         t->priority = new_priority;
         sched_make_ready(t);
+    } else if (t->state == TASK_WAITING && t->waiting_list != NULL) {
+        list_remove(&t->event_node);
+        t->priority = new_priority;
+        event_list_insert(t->waiting_list, t);
     } else {
         t->priority = new_priority;
     }
@@ -226,6 +241,7 @@ void kernel_tick(void)
         list_remove(&t->node);
         if (t->timed) {
             list_remove(&t->event_node);
+            t->waiting_list = NULL;
             t->timed = 0u;
             t->timed_out = 1u;
             if (t->waiting_mutex != NULL) {
@@ -259,6 +275,7 @@ void kernel_task_create(void (*entry)(void), uint8_t priority)
     tasks[task_count].node.owner = &tasks[task_count];
     tasks[task_count].event_node.owner = &tasks[task_count];
     list_init(&tasks[task_count].owned_mutexes);
+    tasks[task_count].waiting_list = NULL;
     tasks[task_count].waiting_mutex = NULL;
     task_count++;
 }
@@ -333,6 +350,7 @@ void kernel_start(void)
     idle_task.node.owner = &idle_task;
     idle_task.event_node.owner = &idle_task;
     list_init(&idle_task.owned_mutexes);
+    idle_task.waiting_list = NULL;
     idle_task.waiting_mutex = NULL;
     sched_make_ready(&idle_task);
 
