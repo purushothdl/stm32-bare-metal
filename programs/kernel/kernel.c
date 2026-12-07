@@ -228,6 +228,9 @@ void kernel_tick(void)
             list_remove(&t->event_node);
             t->timed = 0u;
             t->timed_out = 1u;
+            if (t->waiting_mutex != NULL) {
+                mutex_on_timeout(t);
+            }
         }
         sched_make_ready(t);
     }
@@ -255,6 +258,8 @@ void kernel_task_create(void (*entry)(void), uint8_t priority)
     tasks[task_count].base_priority = priority;
     tasks[task_count].node.owner = &tasks[task_count];
     tasks[task_count].event_node.owner = &tasks[task_count];
+    list_init(&tasks[task_count].owned_mutexes);
+    tasks[task_count].waiting_mutex = NULL;
     task_count++;
 }
 
@@ -327,6 +332,8 @@ void kernel_start(void)
     idle_task.base_priority = 0u;
     idle_task.node.owner = &idle_task;
     idle_task.event_node.owner = &idle_task;
+    list_init(&idle_task.owned_mutexes);
+    idle_task.waiting_mutex = NULL;
     sched_make_ready(&idle_task);
 
     for (unsigned i = 0u; i < task_count; i++) {

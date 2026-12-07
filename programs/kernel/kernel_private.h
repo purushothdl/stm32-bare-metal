@@ -24,7 +24,9 @@ typedef struct task {
     volatile uint8_t timed_out;         /* set by the tick when the timeout ended a wait */
     volatile uint32_t wake_tick;        /* tick at which a BLOCKED or timed WAITING task wakes */
     node_t node;                        /* state node: the ready list, or the delayed list */
-    node_t event_node;                  /* event node: a semaphore's or queue's wait list while WAITING */
+    node_t event_node;                  /* event node: a semaphore's, queue's or mutex's wait list */
+    node_t owned_mutexes;               /* list of mutexes this task currently holds */
+    void *waiting_mutex;                /* non-NULL while WAITING on a mutex (for timeout recompute) */
     void *xfer;                         /* WAITING on a queue: where the item goes (receiver) or comes from (sender) */
 } task_t;
 
@@ -88,5 +90,10 @@ uint8_t sched_wait_end(void);
    a critical section, then call sched_reschedule() if the best task may have
    changed. */
 void sched_set_priority(task_t *t, uint8_t new_priority);
+
+/* Called by kernel_tick() when a task times out while waiting on a mutex
+   (t->waiting_mutex != NULL), so the owner's inherited priority is recomputed
+   after t leaves the wait list. */
+void mutex_on_timeout(task_t *t);
 
 #endif

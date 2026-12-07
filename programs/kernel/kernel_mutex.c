@@ -5,26 +5,48 @@
 #include "port.h"
 
 /*
- * Mutex (step 9b: ownership, direct hand-off, timeout, and basic priority
- * inheritance).
+ * Mutex (step 9c part 1: ownership, direct hand-off, timeout, priority
+ * inheritance across multiple held mutexes, and priority recompute when a
+ * boosted waiter times out).
  *
- * Contract: m->owner and m->waiters are only read or changed inside a BASEPRI
- * critical section. While m->owner is NULL, waiters is empty. If a task blocks
- * on a mutex held by a lower-priority owner, the owner inherits the waiter's
- * effective priority so medium-priority tasks cannot preempt it. On unlock,
- * the owner drops back to its base priority and hands ownership straight to
- * the highest-priority waiter (whose priority is already >= any remaining
- * waiter in the sorted list).
+ * Contract: m->owner, m->waiters, m->owner_node and each task's owned_mutexes
+ * are only read or changed inside a BASEPRI critical section (or kernel_tick).
+ * While m->owner is NULL, waiters is empty and owner_node is unlinked. While
+ * locked, m->owner_node sits in m->owner->owned_mutexes. While a task waits on
+ * a mutex, task->waiting_mutex points to that mutex; both mutex_unlock() and
+ * mutex_on_timeout() clear it when the wait ends.
  *
- * Limits (9c, not implemented yet): holding multiple mutexes with different
- * boosted waiters, recomputing priority if a boosted waiter times out, and
- * transitive inheritance chains across nested mutexes.
+ * Effective priority of any task is max(base_priority, highest waiter across
+ * all mutexes it currently owns).
+ *
+ * Limit (9c part 2, next): transitive inheritance chains across nested mutexes.
  */
+
+static void mutex_recompute_priority(task_t *t)
+{
+    uint8_t best = t->base_priority;
+
+    for (node_t *n = t->owned_mutexes.next; n != &t->owned_mutexes; n = n->next) {
+        mutex_t *m = (mutex_t *)n->owner;
+
+        if (!list_is_empty(&m->waiters)) {
+            task_t *top = (task_t *)m->waiters.next->owner;
+
+            if (top->priority > best) {
+                best = top->priority;
+            }
+        }
+    }
+    sched_set_priority(t, best);
+}
 
 void mutex_init(mutex_t *m)
 {
     m->owner = NULL;
     list_init(&m->waiters);
+    m->owner_node.prev = NULL;
+    m->owner_node.next = NULL;
+    m->owner_node.owner = m;
 }
 
 mutex_result_t mutex_lock(mutex_t *m, uint32_t ms)
@@ -33,6 +55,7 @@ mutex_result_t mutex_lock(mutex_t *m, uint32_t ms)
 
     if (m->owner == NULL) {
         m->owner = current_task;
+        list_insert_tail(&current_task->owned_mutexes, &m->owner_node);
         port_exit_critical(mask);
         return MUTEX_OK;
     }
@@ -49,6 +72,7 @@ mutex_result_t mutex_lock(mutex_t *m, uint32_t ms)
         sched_set_priority(m->owner, current_task->priority);
     }
 
+    current_task->waiting_mutex = m;
     sched_wait_on(&m->waiters, ms);
     port_exit_critical(mask);
 
@@ -63,20 +87,35 @@ void mutex_unlock(mutex_t *m)
         for (;;) {                     /* logic mistake: non-owner unlock */
         }
     }
-    int reschedule = 0;
 
-    if (current_task->priority != current_task->base_priority) {
-        sched_set_priority(current_task, current_task->base_priority);
-        reschedule = 1;
-    }
+    list_remove(&m->owner_node);
+
+    uint8_t old_prio = current_task->priority;
+    mutex_recompute_priority(current_task);
+    int reschedule = (current_task->priority != old_prio);
+
     if (list_is_empty(&m->waiters)) {
         m->owner = NULL;
     } else {
-        m->owner = sched_wake_first(&m->waiters);
+        task_t *next = sched_wake_first(&m->waiters);
+
+        next->waiting_mutex = NULL;
+        m->owner = next;
+        list_insert_tail(&next->owned_mutexes, &m->owner_node);
         reschedule = 1;
     }
     if (reschedule != 0) {
         sched_reschedule();
     }
     port_exit_critical(mask);
+}
+
+void mutex_on_timeout(task_t *t)
+{
+    mutex_t *m = (mutex_t *)t->waiting_mutex;
+
+    t->waiting_mutex = NULL;
+    if (m->owner != NULL) {
+        mutex_recompute_priority(m->owner);
+    }
 }

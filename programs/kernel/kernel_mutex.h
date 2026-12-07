@@ -22,9 +22,10 @@ struct task;
  * critical section. Needs mutex_init() before first use and must not move
  * afterwards.
  */
-typedef struct {
+typedef struct mutex {
     struct task *volatile owner;        /* NULL = free; otherwise the holding task */
     node_t waiters;                     /* tasks waiting to lock, most important first */
+    node_t owner_node;                  /* links this mutex into owner->owned_mutexes */
 } mutex_t;
 
 /* How a mutex_lock ended. */
