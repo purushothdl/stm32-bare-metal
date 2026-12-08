@@ -26,12 +26,13 @@
 
 #define KERNEL_TICK_HZ         1000u   /* 1 ms tick */
 
-#define KERNEL_MIN_STACK_WORDS 32u     /* minimum caller-supplied stack (128 bytes) */
+#define KERNEL_MIN_STACK_WORDS 40u     /* 8-word MPU guard + 32 usable words */
 
 typedef struct task kernel_task_t;
 
-/* Add a task with a caller-supplied 8-byte aligned stack buffer. Priority 1 to
-   7, higher number = more important. The most important READY task always runs;
+/* Add a task with a caller-supplied 32-byte aligned stack buffer (required for
+   the 32-byte MPU stack guard at the bottom of the stack). Priority 1 to 7,
+   higher number = more important. The most important READY task always runs;
    equals take turns. A task that never blocks starves every task below it.
    Calls kernel_panic() on invalid arguments or if the task table is full. */
 kernel_task_t *kernel_task_create(const char *name, void (*entry)(void),
@@ -39,7 +40,8 @@ kernel_task_t *kernel_task_create(const char *name, void (*entry)(void),
                                   uint32_t stack_words);
 
 /* Return the minimum number of untouched 32-bit stack words ever remaining
-   for `task` (NULL = current task), based on the initial canary fill. */
+   above the 32-byte guard for `task` (NULL = current task), based on the
+   initial canary fill. */
 uint32_t kernel_stack_free(const kernel_task_t *task);
 
 /* Start the scheduler (configuring SysTick for KERNEL_TICK_HZ from sysclk_hz)

@@ -59,7 +59,49 @@ _Static_assert(KERNEL_IRQ_PRIORITY == SWAP_PRIORITY, "KERNEL_IRQ_PRIORITY must b
 /* SysTick_Config() writes STK_LOAD = N-1, selects the processor clock and
    enables the counter and its interrupt (PM0214 4.5.1, 4.5.2). */
 
+/* MPU Region 0: 32-byte no-access guard at the bottom of the active task's
+   stack (PM0214 4.2, Table 41-43). SIZE=4 -> 2^(4+1)=32 B; AP=0 -> No access;
+   XN=1; Internal SRAM attributes (TEX=0, C=1, B=0, S=1); SRD=0. */
+#define MPU_GUARD_RASR (MPU_RASR_XN_Msk | (0u << MPU_RASR_AP_Pos) |            \
+                        (0u << MPU_RASR_TEX_Pos) | MPU_RASR_S_Msk |            \
+                        MPU_RASR_C_Msk | (4u << MPU_RASR_SIZE_Pos) |           \
+                        MPU_RASR_ENABLE_Msk)
+
+static volatile uint32_t mpu_cfsr  __attribute__((used));
+static volatile uint32_t mpu_mmfar __attribute__((used));
+
 _Static_assert(offsetof(task_t, sp) == 0, "PendSV assembly needs sp first");
+
+static void mpu_set_guard(const uint32_t *stack_base)
+{
+    MPU->RASR = 0u;
+    MPU->RBAR = ((uint32_t)stack_base & MPU_RBAR_ADDR_Msk) |
+                MPU_RBAR_VALID_Msk | 0u;
+    MPU->RASR = MPU_GUARD_RASR;
+    __DSB();
+    __ISB();
+}
+
+static void mpu_init(const uint32_t *first_stack_base)
+{
+    SCB->SHCSR |= SCB_SHCSR_MEMFAULTENA_Msk;
+    MPU->RNR = 0u;
+    mpu_set_guard(first_stack_base);
+    MPU->CTRL = MPU_CTRL_PRIVDEFENA_Msk | MPU_CTRL_ENABLE_Msk;
+    __DSB();
+    __ISB();
+}
+
+/* Called by PendSV after saving current_task->sp: disable Region 0 so
+   kernel_check_stack() can inspect the outgoing stack's bottom words, then
+   arm Region 0 for the incoming task. */
+void port_on_switch(void)
+{
+    MPU->RASR = 0u;
+    __DSB();
+    kernel_check_stack();
+    mpu_set_guard(next_task->stack_base);
+}
 
 /* ---- Setup ------------------------------------------------------------ */
 
@@ -93,6 +135,7 @@ void port_start(uint32_t *first_sp, uint32_t sysclk_hz)
 {
     uint32_t reload = sysclk_hz / KERNEL_TICK_HZ;
 
+    mpu_init(current_task->stack_base);
     NVIC_SetPriority(PendSV_IRQn, SWAP_PRIORITY);
     __set_PSP((uint32_t)(first_sp + SW_REG_WORDS));
     if (reload == 0u || SysTick_Config(reload) != 0u) {
@@ -154,6 +197,15 @@ void SysTick_Handler(void)
     kernel_tick();
 }
 
+/* MemManage_Handler: fires immediately when a task touches its 32-byte MPU
+   stack guard (even on a single instruction past the boundary). */
+void MemManage_Handler(void)
+{
+    mpu_cfsr  = SCB->CFSR;
+    mpu_mmfar = SCB->MMFAR;
+    kernel_panic("mpu stack guard");
+}
+
 /* PendSV_Handler: the context switch. Naked and pure assembly: it uses only
    R0-R3 (which the core already saved) and never calls C, so LR keeps the
    EXC_RETURN value the core put there on entry (0xFFFFFFFD, a task in Thread
@@ -172,7 +224,7 @@ __attribute__((naked)) void PendSV_Handler(void)
         "ldr    r2, [r1]            \n"
         "str    r0, [r2]            \n"   /* current_task->sp = r0 */
         "push   {r1, lr}            \n"   /* preserve &current_task + EXC_RETURN (8-byte aligned) */
-        "bl     kernel_check_stack  \n"
+        "bl     port_on_switch      \n"
         "pop    {r1, lr}            \n"
         "ldr    r3, =next_task      \n"
         "ldr    r2, [r3]            \n"

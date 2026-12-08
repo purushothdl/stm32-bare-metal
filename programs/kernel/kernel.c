@@ -37,11 +37,10 @@
 
 #define IDLE_STACK_WORDS  64u          /* 256 bytes for idle_entry() */
 #define STACK_CANARY      0xA5A5A5A5u  /* initial fill for high-water mark & overflow check */
-#define STACK_GUARD_WORDS 4u           /* bottom words checked on every context switch */
+#define STACK_GUARD_WORDS 8u           /* 32-byte MPU guard + canary words at stack_base */
 
-/* 8-byte aligned: the core keeps the stack 8-byte aligned on exception entry
-   (CCR.STKALIGN). */
-static uint32_t idle_stack[IDLE_STACK_WORDS] __attribute__((aligned(8)));
+/* 32-byte aligned: required for the 32-byte MPU stack guard at stack[0..7]. */
+static uint32_t idle_stack[IDLE_STACK_WORDS] __attribute__((aligned(32)));
 
 static task_t   tasks[KERNEL_MAX_TASKS];
 static task_t   idle_task;
@@ -289,7 +288,7 @@ void kernel_check_stack(void)
 {
     const task_t *t = current_task;
 
-    if (t->sp <= t->stack_base) {
+    if (t->sp <= t->stack_base + STACK_GUARD_WORDS) {
         kernel_panic("stack overflow");
     }
     for (uint32_t i = 0u; i < STACK_GUARD_WORDS; i++) {
@@ -302,13 +301,13 @@ void kernel_check_stack(void)
 uint32_t kernel_stack_free(const kernel_task_t *task)
 {
     const task_t *t = (task != NULL) ? task : current_task;
-    uint32_t free_words = 0u;
+    uint32_t idx = STACK_GUARD_WORDS;
 
-    while (free_words < t->stack_words &&
-           t->stack_base[free_words] == STACK_CANARY) {
-        free_words++;
+    /* Scan above the 32-byte MPU guard so reading never hits Region 0. */
+    while (idx < t->stack_words && t->stack_base[idx] == STACK_CANARY) {
+        idx++;
     }
-    return free_words;
+    return idx - STACK_GUARD_WORDS;
 }
 
 /* Only records the task. It joins its ready list in kernel_start(), where the
@@ -327,7 +326,7 @@ kernel_task_t *kernel_task_create(const char *name, void (*entry)(void),
         kernel_panic("bad priority");
     }
     if (stack == NULL || stack_words < KERNEL_MIN_STACK_WORDS ||
-        ((uintptr_t)stack & 7u) != 0u || (stack_words & 1u) != 0u) {
+        ((uintptr_t)stack & 31u) != 0u || (stack_words & 1u) != 0u) {
         kernel_panic("bad stack");
     }
 

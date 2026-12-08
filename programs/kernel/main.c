@@ -26,10 +26,10 @@
 #define SYSCLK_HZ     16000000u
 #define STACK_WORDS   128u
 
-static uint32_t stack_l2[STACK_WORDS] __attribute__((aligned(8)));
-static uint32_t stack_l1[STACK_WORDS] __attribute__((aligned(8)));
-static uint32_t stack_m[STACK_WORDS]  __attribute__((aligned(8)));
-static uint32_t stack_h[STACK_WORDS]  __attribute__((aligned(8)));
+static uint32_t stack_l2[STACK_WORDS] __attribute__((aligned(32)));
+static uint32_t stack_l1[STACK_WORDS] __attribute__((aligned(32)));
+static uint32_t stack_m[STACK_WORDS]  __attribute__((aligned(32)));
+static uint32_t stack_h[STACK_WORDS]  __attribute__((aligned(32)));
 
 static mutex_t m1, m2;
 static kernel_task_t *task_l2, *task_l1, *task_m, *task_h;

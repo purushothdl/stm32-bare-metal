@@ -15,7 +15,7 @@
 .word Reset_Handler          /* 0x04  reset                  */
 .word Default_Handler        /* 0x08  NMI                    */
 .word HardFault_Handler      /* 0x0C  HardFault              */
-.word Default_Handler        /* 0x10  MemManage              */
+.word MemManage_Handler      /* 0x10  MemManage              */
 .word Default_Handler        /* 0x14  BusFault               */
 .word Default_Handler        /* 0x18  UsageFault             */
 .word Default_Handler        /* 0x1C  reserved               */
@@ -130,3 +130,7 @@ Default_Handler:
 /* Only programs that need fault reports define HardFault_Handler. */
 .weak HardFault_Handler
 .thumb_set HardFault_Handler, Default_Handler
+
+/* Only programs that enable MPU / MemManage define MemManage_Handler. */
+.weak MemManage_Handler
+.thumb_set MemManage_Handler, Default_Handler
