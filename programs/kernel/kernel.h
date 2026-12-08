@@ -28,12 +28,19 @@
 
 #define KERNEL_MIN_STACK_WORDS 32u     /* minimum caller-supplied stack (128 bytes) */
 
+typedef struct task kernel_task_t;
+
 /* Add a task with a caller-supplied 8-byte aligned stack buffer. Priority 1 to
    7, higher number = more important. The most important READY task always runs;
    equals take turns. A task that never blocks starves every task below it.
    Calls kernel_panic() on invalid arguments or if the task table is full. */
-void kernel_task_create(const char *name, void (*entry)(void), uint8_t priority,
-                        uint32_t *stack, uint32_t stack_words);
+kernel_task_t *kernel_task_create(const char *name, void (*entry)(void),
+                                  uint8_t priority, uint32_t *stack,
+                                  uint32_t stack_words);
+
+/* Return the minimum number of untouched 32-bit stack words ever remaining
+   for `task` (NULL = current task), based on the initial canary fill. */
+uint32_t kernel_stack_free(const kernel_task_t *task);
 
 /* Start the scheduler (configuring SysTick for KERNEL_TICK_HZ from sysclk_hz)
    and run the most important task. Does not return. */

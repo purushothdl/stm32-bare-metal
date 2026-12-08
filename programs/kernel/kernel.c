@@ -35,7 +35,9 @@
  * out of its list but not yet BLOCKED) is never seen.
  */
 
-#define IDLE_STACK_WORDS 64u           /* 256 bytes for idle_entry() */
+#define IDLE_STACK_WORDS  64u          /* 256 bytes for idle_entry() */
+#define STACK_CANARY      0xA5A5A5A5u  /* initial fill for high-water mark & overflow check */
+#define STACK_GUARD_WORDS 4u           /* bottom words checked on every context switch */
 
 /* 8-byte aligned: the core keeps the stack 8-byte aligned on exception entry
    (CCR.STKALIGN). */
@@ -54,8 +56,8 @@ task_t *volatile next_task;
 
 static volatile uint32_t tick_count;
 static volatile uint32_t idle_count;   /* sleeps in idle that a tick ended */
-static volatile const char *panic_reason;
-static task_t *volatile panic_task;
+static volatile const char *panic_reason __attribute__((used));
+static task_t *volatile panic_task __attribute__((used));
 
 /* Weak fallback so kernel.c links even when kernel_mutex.c is not compiled in. */
 __attribute__((weak)) void mutex_on_timeout(task_t *t)
@@ -276,10 +278,44 @@ uint32_t kernel_ticks(void)
 
 /* ---- API -------------------------------------------------------------- */
 
+static void stack_paint(uint32_t *stack, uint32_t words)
+{
+    for (uint32_t i = 0u; i < words; i++) {
+        stack[i] = STACK_CANARY;
+    }
+}
+
+void kernel_check_stack(void)
+{
+    const task_t *t = current_task;
+
+    if (t->sp <= t->stack_base) {
+        kernel_panic("stack overflow");
+    }
+    for (uint32_t i = 0u; i < STACK_GUARD_WORDS; i++) {
+        if (t->stack_base[i] != STACK_CANARY) {
+            kernel_panic("stack overflow");
+        }
+    }
+}
+
+uint32_t kernel_stack_free(const kernel_task_t *task)
+{
+    const task_t *t = (task != NULL) ? task : current_task;
+    uint32_t free_words = 0u;
+
+    while (free_words < t->stack_words &&
+           t->stack_base[free_words] == STACK_CANARY) {
+        free_words++;
+    }
+    return free_words;
+}
+
 /* Only records the task. It joins its ready list in kernel_start(), where the
    lists are set up. */
-void kernel_task_create(const char *name, void (*entry)(void), uint8_t priority,
-                        uint32_t *stack, uint32_t stack_words)
+kernel_task_t *kernel_task_create(const char *name, void (*entry)(void),
+                                  uint8_t priority, uint32_t *stack,
+                                  uint32_t stack_words)
 {
     if (task_count >= KERNEL_MAX_TASKS) {
         kernel_panic("max tasks");
@@ -297,6 +333,7 @@ void kernel_task_create(const char *name, void (*entry)(void), uint8_t priority,
 
     task_t *t = &tasks[task_count];
 
+    stack_paint(stack, stack_words);
     t->sp = port_stack_init(stack, stack_words, entry);
     t->name = (name != NULL) ? name : "";
     t->stack_base = stack;
@@ -309,6 +346,7 @@ void kernel_task_create(const char *name, void (*entry)(void), uint8_t priority,
     t->waiting_list = NULL;
     t->waiting_mutex = NULL;
     task_count++;
+    return t;
 }
 
 /* Block the caller, then wait for the swap. The list changes, the state and
@@ -375,6 +413,7 @@ void kernel_start(uint32_t sysclk_hz)
     ready_bitmap = 0u;
     list_init(&delayed);
 
+    stack_paint(idle_stack, IDLE_STACK_WORDS);
     idle_task.sp = port_stack_init(idle_stack, IDLE_STACK_WORDS, idle_entry);
     idle_task.name = "idle";
     idle_task.stack_base = idle_stack;

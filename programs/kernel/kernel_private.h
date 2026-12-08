@@ -43,6 +43,10 @@ extern task_t *volatile next_task;
 /* Called by the SysTick handler once per tick: counts, wakes, picks. */
 void kernel_tick(void);
 
+/* Called by PendSV after saving current_task->sp: panics if the outgoing task
+   overflowed its stack or overwrote its bottom canary words. */
+void kernel_check_stack(void);
+
 /*
  * What the scheduler (kernel.c) offers the files that block and wake tasks
  * (kernel_sem.c, kernel_queue.c; the mutex later).

@@ -32,11 +32,13 @@ static uint32_t stack_m[STACK_WORDS]  __attribute__((aligned(8)));
 static uint32_t stack_h[STACK_WORDS]  __attribute__((aligned(8)));
 
 static mutex_t m1, m2;
+static kernel_task_t *task_l2, *task_l1, *task_m, *task_h;
 
 static volatile uint32_t l2_runs, l1_runs, m_runs, h_runs;
 static volatile uint32_t h_waiting;
 static volatile uint32_t m_during_h;
 static volatile uint32_t h_wait_ms, h_wait_max;
+static volatile uint32_t free_l2, free_l1, free_m, free_h;
 
 static void led_init(void)
 {
@@ -136,6 +138,11 @@ static void entry_h(void)
         GPIOA->ODR ^= GPIO_ODR_OD5;
         h_runs = h_runs + 1u;
 
+        free_l2 = kernel_stack_free(task_l2);
+        free_l1 = kernel_stack_free(task_l1);
+        free_m  = kernel_stack_free(task_m);
+        free_h  = kernel_stack_free(task_h);
+
         next = next + PERIOD_MS;
     }
 }
@@ -145,9 +152,9 @@ int main(void)
     led_init();
     mutex_init(&m1);
     mutex_init(&m2);
-    kernel_task_create("L2", entry_l2, 1u, stack_l2, STACK_WORDS);
-    kernel_task_create("L1", entry_l1, 2u, stack_l1, STACK_WORDS);
-    kernel_task_create("M",  entry_m,  3u, stack_m,  STACK_WORDS);
-    kernel_task_create("H",  entry_h,  4u, stack_h,  STACK_WORDS);
+    task_l2 = kernel_task_create("L2", entry_l2, 1u, stack_l2, STACK_WORDS);
+    task_l1 = kernel_task_create("L1", entry_l1, 2u, stack_l1, STACK_WORDS);
+    task_m  = kernel_task_create("M",  entry_m,  3u, stack_m,  STACK_WORDS);
+    task_h  = kernel_task_create("H",  entry_h,  4u, stack_h,  STACK_WORDS);
     kernel_start(SYSCLK_HZ);            /* does not return */
 }

@@ -171,6 +171,9 @@ __attribute__((naked)) void PendSV_Handler(void)
         "ldr    r1, =current_task   \n"
         "ldr    r2, [r1]            \n"
         "str    r0, [r2]            \n"   /* current_task->sp = r0 */
+        "push   {r1, lr}            \n"   /* preserve &current_task + EXC_RETURN (8-byte aligned) */
+        "bl     kernel_check_stack  \n"
+        "pop    {r1, lr}            \n"
         "ldr    r3, =next_task      \n"
         "ldr    r2, [r3]            \n"
         "str    r2, [r1]            \n"   /* current_task = next_task */
