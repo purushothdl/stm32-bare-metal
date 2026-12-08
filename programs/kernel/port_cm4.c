@@ -56,10 +56,8 @@ _Static_assert(KERNEL_IRQ_PRIORITY == SWAP_PRIORITY, "KERNEL_IRQ_PRIORITY must b
    level is SysTick's and PendSV's, the only things that can swap tasks. */
 #define SWAP_MASK (SWAP_PRIORITY << (8u - __NVIC_PRIO_BITS))
 
-/* SysTick: 16 MHz / 16000 = 1 kHz, a 1 ms tick. SysTick_Config() writes
-   STK_LOAD = N-1, selects the processor clock and enables the counter and its
-   interrupt (PM0214 4.5.1, 4.5.2). */
-#define SYSTICK_RELOAD_CYCLES 16000u
+/* SysTick_Config() writes STK_LOAD = N-1, selects the processor clock and
+   enables the counter and its interrupt (PM0214 4.5.1, 4.5.2). */
 
 _Static_assert(offsetof(task_t, sp) == 0, "PendSV assembly needs sp first");
 
@@ -91,17 +89,26 @@ uint32_t *port_stack_init(uint32_t *stack, uint32_t words, void (*entry)(void))
 
 /* The first task is started by SVC, not by PendSV, so its R4-R11 block is
    skipped: PSP points at the hardware frame. */
-void port_start(uint32_t *first_sp)
+void port_start(uint32_t *first_sp, uint32_t sysclk_hz)
 {
+    uint32_t reload = sysclk_hz / KERNEL_TICK_HZ;
+
     NVIC_SetPriority(PendSV_IRQn, SWAP_PRIORITY);
     __set_PSP((uint32_t)(first_sp + SW_REG_WORDS));
-    SysTick_Config(SYSTICK_RELOAD_CYCLES);   /* first tick is 1 ms away */
+    if (reload == 0u || SysTick_Config(reload) != 0u) {
+        kernel_panic("systick reload");
+    }
     __asm volatile ("svc 0");
 }
 
 void port_request_swap(void)
 {
     SCB->ICSR = SCB_ICSR_PENDSVSET_Msk;      /* PM0214 p.226 */
+}
+
+void port_idle(void)
+{
+    __WFI();
 }
 
 /* ---- Critical section ------------------------------------------------- */

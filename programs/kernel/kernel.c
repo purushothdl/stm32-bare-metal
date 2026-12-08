@@ -1,4 +1,4 @@
-#include "stm32f4xx.h"
+#include <stddef.h>
 #include "kernel.h"
 #include "kernel_private.h"
 #include "port.h"
@@ -35,12 +35,11 @@
  * out of its list but not yet BLOCKED) is never seen.
  */
 
-#define STACK_WORDS 128u               /* 512 bytes per task stack */
+#define IDLE_STACK_WORDS 64u           /* 256 bytes for idle_entry() */
 
 /* 8-byte aligned: the core keeps the stack 8-byte aligned on exception entry
    (CCR.STKALIGN). */
-static uint32_t stacks[KERNEL_MAX_TASKS][STACK_WORDS] __attribute__((aligned(8)));
-static uint32_t idle_stack[STACK_WORDS] __attribute__((aligned(8)));
+static uint32_t idle_stack[IDLE_STACK_WORDS] __attribute__((aligned(8)));
 
 static task_t   tasks[KERNEL_MAX_TASKS];
 static task_t   idle_task;
@@ -55,6 +54,23 @@ task_t *volatile next_task;
 
 static volatile uint32_t tick_count;
 static volatile uint32_t idle_count;   /* sleeps in idle that a tick ended */
+static volatile const char *panic_reason;
+static task_t *volatile panic_task;
+
+/* Weak fallback so kernel.c links even when kernel_mutex.c is not compiled in. */
+__attribute__((weak)) void mutex_on_timeout(task_t *t)
+{
+    (void)t;
+}
+
+__attribute__((weak, noreturn)) void kernel_panic(const char *reason)
+{
+    (void)port_enter_critical();
+    panic_reason = reason;
+    panic_task = current_task;
+    for (;;) {
+    }
+}
 
 /* ---- State changes (the only places the lists and the bitmap change) --- */
 
@@ -262,21 +278,36 @@ uint32_t kernel_ticks(void)
 
 /* Only records the task. It joins its ready list in kernel_start(), where the
    lists are set up. */
-void kernel_task_create(void (*entry)(void), uint8_t priority)
+void kernel_task_create(const char *name, void (*entry)(void), uint8_t priority,
+                        uint32_t *stack, uint32_t stack_words)
 {
-    if (task_count >= KERNEL_MAX_TASKS || priority == 0u ||
-        priority >= KERNEL_PRIORITIES) {
-        for (;;) {                     /* a setup mistake */
-        }
+    if (task_count >= KERNEL_MAX_TASKS) {
+        kernel_panic("max tasks");
     }
-    tasks[task_count].sp = port_stack_init(stacks[task_count], STACK_WORDS, entry);
-    tasks[task_count].priority = priority;
-    tasks[task_count].base_priority = priority;
-    tasks[task_count].node.owner = &tasks[task_count];
-    tasks[task_count].event_node.owner = &tasks[task_count];
-    list_init(&tasks[task_count].owned_mutexes);
-    tasks[task_count].waiting_list = NULL;
-    tasks[task_count].waiting_mutex = NULL;
+    if (entry == NULL) {
+        kernel_panic("null entry");
+    }
+    if (priority == 0u || priority >= KERNEL_PRIORITIES) {
+        kernel_panic("bad priority");
+    }
+    if (stack == NULL || stack_words < KERNEL_MIN_STACK_WORDS ||
+        ((uintptr_t)stack & 7u) != 0u || (stack_words & 1u) != 0u) {
+        kernel_panic("bad stack");
+    }
+
+    task_t *t = &tasks[task_count];
+
+    t->sp = port_stack_init(stack, stack_words, entry);
+    t->name = (name != NULL) ? name : "";
+    t->stack_base = stack;
+    t->stack_words = stack_words;
+    t->priority = priority;
+    t->base_priority = priority;
+    t->node.owner = t;
+    t->event_node.owner = t;
+    list_init(&t->owned_mutexes);
+    t->waiting_list = NULL;
+    t->waiting_mutex = NULL;
     task_count++;
 }
 
@@ -329,14 +360,14 @@ static void idle_entry(void)
     for (;;) {
         uint32_t before = tick_count;
 
-        __WFI();
+        port_idle();
         if (tick_count != before) {
             idle_count = idle_count + 1u;
         }
     }
 }
 
-void kernel_start(void)
+void kernel_start(uint32_t sysclk_hz)
 {
     for (unsigned p = 0u; p < KERNEL_PRIORITIES; p++) {
         list_init(&ready[p]);
@@ -344,7 +375,10 @@ void kernel_start(void)
     ready_bitmap = 0u;
     list_init(&delayed);
 
-    idle_task.sp = port_stack_init(idle_stack, STACK_WORDS, idle_entry);
+    idle_task.sp = port_stack_init(idle_stack, IDLE_STACK_WORDS, idle_entry);
+    idle_task.name = "idle";
+    idle_task.stack_base = idle_stack;
+    idle_task.stack_words = IDLE_STACK_WORDS;
     idle_task.priority = 0u;
     idle_task.base_priority = 0u;
     idle_task.node.owner = &idle_task;
@@ -361,5 +395,5 @@ void kernel_start(void)
     task_t *first = pick_next();
     current_task = first;
     next_task = first;
-    port_start(first->sp);
+    port_start(first->sp, sysclk_hz);
 }

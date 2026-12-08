@@ -17,6 +17,9 @@ typedef enum { TASK_READY, TASK_BLOCKED, TASK_WAITING } task_state_t;
    port_cm4.c). */
 typedef struct task {
     uint32_t *sp;                       /* saved PSP, valid while NOT running */
+    const char *name;                   /* task name for debugging / panic reports */
+    uint32_t *stack_base;               /* lowest address of this task's stack */
+    uint32_t stack_words;               /* stack size in 32-bit words */
     volatile task_state_t state;        /* READY, BLOCKED or WAITING */
     uint8_t priority;                   /* effective priority; higher = more important; idle is 0 */
     uint8_t base_priority;              /* original priority from kernel_task_create() */

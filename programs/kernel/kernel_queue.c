@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include "kernel.h"
 #include "kernel_queue.h"
 #include "kernel_private.h"
@@ -19,9 +20,8 @@
 
 void queue_init(queue_t *q, void *buf, uint32_t item_size, uint32_t length)
 {
-    if (item_size == 0u || length == 0u) {
-        for (;;) {                     /* a setup mistake */
-        }
+    if (buf == NULL || item_size == 0u || length == 0u) {
+        kernel_panic("bad queue");
     }
     q->buf = (uint8_t *)buf;
     q->item_size = item_size;

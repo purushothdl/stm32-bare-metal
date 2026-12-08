@@ -23,6 +23,13 @@
 
 #define PERIOD_MS     500u
 #define LOOPS_PER_MS  4000u
+#define SYSCLK_HZ     16000000u
+#define STACK_WORDS   128u
+
+static uint32_t stack_l2[STACK_WORDS] __attribute__((aligned(8)));
+static uint32_t stack_l1[STACK_WORDS] __attribute__((aligned(8)));
+static uint32_t stack_m[STACK_WORDS]  __attribute__((aligned(8)));
+static uint32_t stack_h[STACK_WORDS]  __attribute__((aligned(8)));
 
 static mutex_t m1, m2;
 
@@ -138,9 +145,9 @@ int main(void)
     led_init();
     mutex_init(&m1);
     mutex_init(&m2);
-    kernel_task_create(entry_l2, 1u);
-    kernel_task_create(entry_l1, 2u);
-    kernel_task_create(entry_m, 3u);
-    kernel_task_create(entry_h, 4u);
-    kernel_start();                     /* does not return */
+    kernel_task_create("L2", entry_l2, 1u, stack_l2, STACK_WORDS);
+    kernel_task_create("L1", entry_l1, 2u, stack_l1, STACK_WORDS);
+    kernel_task_create("M",  entry_m,  3u, stack_m,  STACK_WORDS);
+    kernel_task_create("H",  entry_h,  4u, stack_h,  STACK_WORDS);
+    kernel_start(SYSCLK_HZ);            /* does not return */
 }

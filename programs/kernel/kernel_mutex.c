@@ -73,8 +73,7 @@ mutex_result_t mutex_lock(mutex_t *m, uint32_t ms)
         return MUTEX_OK;
     }
     if (m->owner == current_task) {
-        for (;;) {                     /* logic mistake: re-locking own mutex */
-        }
+        kernel_panic("mutex self-relock");
     }
     if (ms == 0u) {
         port_exit_critical(mask);
@@ -95,8 +94,7 @@ void mutex_unlock(mutex_t *m)
     uint32_t mask = port_enter_critical();
 
     if (m->owner != current_task) {
-        for (;;) {                     /* logic mistake: non-owner unlock */
-        }
+        kernel_panic("mutex non-owner unlock");
     }
 
     list_remove(&m->owner_node);

@@ -20,18 +20,24 @@
  * you use.
  */
 
-#define KERNEL_MAX_TASKS 6u            /* application tasks, idle not counted */
+#define KERNEL_MAX_TASKS       6u      /* application tasks, idle not counted */
 
-#define KERNEL_PRIORITIES 8u           /* priorities 0 to 7; 0 is the idle task's */
+#define KERNEL_PRIORITIES      8u      /* priorities 0 to 7; 0 is the idle task's */
 
-/* Add a task. Priority 1 to 7, higher number = more important. The most
-   important READY task always runs; equals take turns. A task that never
-   blocks starves every task below it. Stops forever if there is no room or
-   the priority is 0 or 8 and up (a setup mistake). */
-void kernel_task_create(void (*entry)(void), uint8_t priority);
+#define KERNEL_TICK_HZ         1000u   /* 1 ms tick */
 
-/* Start the scheduler and run the most important task. Does not return. */
-void kernel_start(void);
+#define KERNEL_MIN_STACK_WORDS 32u     /* minimum caller-supplied stack (128 bytes) */
+
+/* Add a task with a caller-supplied 8-byte aligned stack buffer. Priority 1 to
+   7, higher number = more important. The most important READY task always runs;
+   equals take turns. A task that never blocks starves every task below it.
+   Calls kernel_panic() on invalid arguments or if the task table is full. */
+void kernel_task_create(const char *name, void (*entry)(void), uint8_t priority,
+                        uint32_t *stack, uint32_t stack_words);
+
+/* Start the scheduler (configuring SysTick for KERNEL_TICK_HZ from sysclk_hz)
+   and run the most important task. Does not return. */
+void kernel_start(uint32_t sysclk_hz);
 
 /* Longest delay, in ms (about 24 days). The delayed list is ordered with a
    signed compare of 32-bit ticks, which only holds for gaps under 2^31. */
@@ -73,5 +79,10 @@ uint32_t kernel_ticks(void);
  */
 uint32_t kernel_enter_critical(void);
 void kernel_exit_critical(uint32_t saved);
+
+/* Called on a kernel contract violation (bad setup, self-relock, non-owner
+   unlock, etc.). Default implementation records the reason and task, masks
+   kernel interrupts, and halts. Weak so an application can override it. */
+void kernel_panic(const char *reason) __attribute__((noreturn));
 
 #endif
