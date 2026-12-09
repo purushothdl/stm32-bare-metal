@@ -72,6 +72,18 @@ static volatile uint32_t mpu_mmfar __attribute__((used));
 
 _Static_assert(offsetof(task_t, sp) == 0, "PendSV assembly needs sp first");
 
+static void dwt_init(void)
+{
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CYCCNT = 0u;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+}
+
+uint32_t port_cycles(void)
+{
+    return DWT->CYCCNT;
+}
+
 static void mpu_set_guard(const uint32_t *stack_base)
 {
     MPU->RASR = 0u;
@@ -94,13 +106,16 @@ static void mpu_init(const uint32_t *first_stack_base)
 
 /* Called by PendSV after saving current_task->sp: disable Region 0 so
    kernel_check_stack() can inspect the outgoing stack's bottom words, then
-   arm Region 0 for the incoming task. */
+   arm Region 0 for the incoming task and account CPU cycles. */
 void port_on_switch(void)
 {
+    uint32_t t0 = DWT->CYCCNT;
+
     MPU->RASR = 0u;
     __DSB();
     kernel_check_stack();
     mpu_set_guard(next_task->stack_base);
+    kernel_account_switch(t0, DWT->CYCCNT - t0);
 }
 
 /* ---- Setup ------------------------------------------------------------ */
@@ -135,6 +150,7 @@ void port_start(uint32_t *first_sp, uint32_t sysclk_hz)
 {
     uint32_t reload = sysclk_hz / KERNEL_TICK_HZ;
 
+    dwt_init();
     mpu_init(current_task->stack_base);
     NVIC_SetPriority(PendSV_IRQn, SWAP_PRIORITY);
     __set_PSP((uint32_t)(first_sp + SW_REG_WORDS));

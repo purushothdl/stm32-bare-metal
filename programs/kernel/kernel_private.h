@@ -20,6 +20,8 @@ typedef struct task {
     const char *name;                   /* task name for debugging / panic reports */
     uint32_t *stack_base;               /* lowest address of this task's stack */
     uint32_t stack_words;               /* stack size in 32-bit words */
+    uint32_t cycles;                    /* DWT cycles spent in this task (current window) */
+    uint32_t last_cycles;               /* same, for the last finished window */
     volatile task_state_t state;        /* READY, BLOCKED or WAITING */
     uint8_t priority;                   /* effective priority; higher = more important; idle is 0 */
     uint8_t base_priority;              /* original priority from kernel_task_create() */
@@ -46,6 +48,10 @@ void kernel_tick(void);
 /* Called by PendSV after saving current_task->sp: panics if the outgoing task
    overflowed its stack or overwrote its bottom canary words. */
 void kernel_check_stack(void);
+
+/* Called by port_on_switch() with the current DWT->CYCCNT before switching
+   current_task to next_task, to attribute elapsed cycles to current_task. */
+void kernel_account_switch(uint32_t now_cycles, uint32_t switch_cycles);
 
 /*
  * What the scheduler (kernel.c) offers the files that block and wake tasks

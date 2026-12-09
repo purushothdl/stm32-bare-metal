@@ -39,6 +39,7 @@ static volatile uint32_t h_waiting;
 static volatile uint32_t m_during_h;
 static volatile uint32_t h_wait_ms, h_wait_max;
 static volatile uint32_t free_l2, free_l1, free_m, free_h;
+static volatile uint32_t cpu_load_pm, switch_hook_cyc, idle_snap;
 
 static void led_init(void)
 {
@@ -142,6 +143,9 @@ static void entry_h(void)
         free_l1 = kernel_stack_free(task_l1);
         free_m  = kernel_stack_free(task_m);
         free_h  = kernel_stack_free(task_h);
+        cpu_load_pm = kernel_cpu_load_permille();
+        switch_hook_cyc  = kernel_switch_hook_cycles();
+        idle_snap   = kernel_idle_count();
 
         next = next + PERIOD_MS;
     }

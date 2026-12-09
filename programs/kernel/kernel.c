@@ -55,6 +55,12 @@ task_t *volatile next_task;
 
 static volatile uint32_t tick_count;
 static volatile uint32_t idle_count;   /* sleeps in idle that a tick ended */
+static uint32_t sysclk_cycles_per_ms;
+static uint32_t last_switch_stamp;
+static uint32_t busy_cyc;
+static uint32_t window_ticks;
+static volatile uint32_t cpu_load_permille __attribute__((used));
+static volatile uint32_t switch_hook_cycles __attribute__((used));
 static volatile const char *panic_reason __attribute__((used));
 static task_t *volatile panic_task __attribute__((used));
 
@@ -246,9 +252,39 @@ void sched_reschedule(void)
    when its time comes first, it must also leave the waiters list, or a later
    give would find it there and wake a task that is not waiting. It is marked
    timed out, so its sem_take can say so. */
+static void account_cycles(uint32_t now)
+{
+    uint32_t delta = now - last_switch_stamp;
+
+    last_switch_stamp = now;
+    if (current_task != &idle_task) {
+        current_task->cycles += delta;
+        busy_cyc += delta;
+    }
+}
+
+void kernel_account_switch(uint32_t now_cycles, uint32_t switch_cycles)
+{
+    account_cycles(now_cycles);
+    switch_hook_cycles = switch_cycles;
+}
+
 void kernel_tick(void)
 {
     tick_count++;
+    window_ticks++;
+    if (window_ticks >= KERNEL_TICK_HZ) {
+        account_cycles(port_cycles());
+        if (sysclk_cycles_per_ms != 0u) {
+            cpu_load_permille = busy_cyc / sysclk_cycles_per_ms;
+        }
+        for (unsigned i = 0u; i < task_count; i++) {
+            tasks[i].last_cycles = tasks[i].cycles;
+            tasks[i].cycles = 0u;
+        }
+        busy_cyc = 0u;
+        window_ticks = 0u;
+    }
     while (!list_is_empty(&delayed)) {
         task_t *t = (task_t *)delayed.next->owner;
 
@@ -273,6 +309,31 @@ void kernel_tick(void)
 uint32_t kernel_ticks(void)
 {
     return tick_count;
+}
+
+uint32_t kernel_cpu_load_permille(void)
+{
+    return cpu_load_permille;
+}
+
+uint32_t kernel_task_load_permille(const kernel_task_t *task)
+{
+    const task_t *t = (task != NULL) ? task : current_task;
+
+    if (sysclk_cycles_per_ms == 0u) {
+        return 0u;
+    }
+    return t->last_cycles / sysclk_cycles_per_ms;
+}
+
+uint32_t kernel_switch_hook_cycles(void)
+{
+    return switch_hook_cycles;
+}
+
+uint32_t kernel_idle_count(void)
+{
+    return idle_count;
 }
 
 /* ---- API -------------------------------------------------------------- */
@@ -337,6 +398,8 @@ kernel_task_t *kernel_task_create(const char *name, void (*entry)(void),
     t->name = (name != NULL) ? name : "";
     t->stack_base = stack;
     t->stack_words = stack_words;
+    t->cycles = 0u;
+    t->last_cycles = 0u;
     t->priority = priority;
     t->base_priority = priority;
     t->node.owner = t;
@@ -433,5 +496,7 @@ void kernel_start(uint32_t sysclk_hz)
     task_t *first = pick_next();
     current_task = first;
     next_task = first;
+    sysclk_cycles_per_ms = sysclk_hz / KERNEL_TICK_HZ;
+    last_switch_stamp = 0u;
     port_start(first->sp, sysclk_hz);
 }

@@ -65,6 +65,21 @@ void kernel_delay(uint32_t ms);
 /* Ticks (ms) since kernel_start(). Wraps after about 49 days. */
 uint32_t kernel_ticks(void);
 
+/* Last 1-second CPU load in permille (0..1000 = 0.0%..100.0%), measured with
+   DWT->CYCCNT across non-idle tasks. */
+uint32_t kernel_cpu_load_permille(void);
+
+/* Share of the CPU `task` (NULL = current task) used in the last finished
+   1-second window, in permille (0..1000). 0 until the first window ends. */
+uint32_t kernel_task_load_permille(const kernel_task_t *task);
+
+/* Cycle count of the most recent context-switch hook (stack check + MPU
+   guard swap), measured with DWT->CYCCNT. */
+uint32_t kernel_switch_hook_cycles(void);
+
+/* Number of idle WFI sleeps ended by a tick. */
+uint32_t kernel_idle_count(void);
+
 /* Priority of every interrupt that calls the kernel (NVIC_SetPriority). It is
    the swap level, the one BASEPRI masks, so such a handler can never cut into
    a critical section: it runs before or after one, never in the middle. A

@@ -30,6 +30,9 @@ void port_request_swap(void);
 /* Put the core to sleep until the next interrupt (used by the idle task). */
 void port_idle(void);
 
+/* Read the free-running DWT->CYCCNT CPU cycle counter. */
+uint32_t port_cycles(void);
+
 /* Mask / unmask everything at the swap priority (BASEPRI). exit restores the
    value enter returned, so sections nest. */
 uint32_t port_enter_critical(void);
