@@ -8,9 +8,11 @@
  * them on every 1 ms tick, and a task can sleep with kernel_delay().
  *
  * Contract: call kernel_task_create() once per task, then kernel_start(),
- * which never returns: main() and its stack
- * are abandoned. A task function must never return. The kernel adds its own
- * idle task, which sleeps in WFI whenever no task is ready.
+ * which never returns: main() and its stack are abandoned. A task function
+ * must never return. The kernel adds its own idle task, which sleeps in WFI
+ * whenever no task is ready. Creating a task after kernel_start(), returning
+ * from one, or making a blocking call from an interrupt handler calls
+ * kernel_panic(). The FPU must not be used (its registers are not saved).
  *
  * The kernel owns SysTick, PendSV and SVC, so a program that links it must not
  * use them, nor call delay_ms()/delay_us(), which take over SysTick.
@@ -58,8 +60,8 @@ void kernel_start(uint32_t sysclk_hz);
    interrupt, from the idle task or inside a critical section. */
 void kernel_delay(uint32_t ms);
 
-/* Wait for the longest time that means "no timeout" (sem_take, queue_send,
-   queue_receive). */
+/* As a wait time, means "no timeout": for sem_take, queue_send, queue_receive,
+   mutex_lock and kernel_notify_wait. */
 #define KERNEL_WAIT_FOREVER 0xFFFFFFFFu
 
 /* Ticks (ms) since kernel_start(). Wraps after about 49 days. */

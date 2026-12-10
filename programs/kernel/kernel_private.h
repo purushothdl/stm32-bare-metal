@@ -8,8 +8,8 @@
    for applications: they include kernel.h only. */
 
 /* BLOCKED = waiting for a time only (in the delayed list); WAITING = waiting
-   for a signal (in the waiters list of a semaphore), and also in the delayed
-   list when it waits with a timeout. */
+   for an event (in the waiters list of a semaphore, queue or mutex, or flagged
+   notify_waiting), and also in the delayed list when it has a timeout. */
 typedef enum { TASK_READY, TASK_BLOCKED, TASK_WAITING } task_state_t;
 
 /* One record per task. sp must stay the FIRST member: the PendSV assembly
@@ -57,11 +57,15 @@ void kernel_account_switch(uint32_t now_cycles, uint32_t switch_cycles);
 
 /*
  * What the scheduler (kernel.c) offers the files that block and wake tasks
- * (kernel_sem.c, kernel_queue.c; the mutex later).
+ * (kernel_sem.c, kernel_queue.c, kernel_mutex.c).
  *
  * Contract: call these only inside a critical section, or from the tick. They
  * are the only code that touches the ready lists and the bitmap.
  */
+
+/* Panic if called from an interrupt handler: for calls only a task may make.
+   The one function here that needs no critical section. */
+void sched_require_task(void);
 
 /* Put t at the back of its priority's ready list and mark it READY. t must be
    in no list. */

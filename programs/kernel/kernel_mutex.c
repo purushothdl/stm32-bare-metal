@@ -5,9 +5,9 @@
 #include "port.h"
 
 /*
- * Mutex (step 9c part 2: full priority inheritance — ownership, direct
- * hand-off, timeout, multiple held mutexes, waiter timeout recompute, and
- * transitive inheritance chains).
+ * The mutex, with full priority inheritance: direct hand-off, timeouts,
+ * several mutexes held at once, and chains (an owner that is itself waiting on
+ * another mutex passes its boost on).
  *
  * Contract: m->owner, m->waiters, m->owner_node and each task's owned_mutexes
  * are only read or changed inside a BASEPRI critical section (or kernel_tick).
@@ -64,6 +64,8 @@ void mutex_init(mutex_t *m)
 
 mutex_result_t mutex_lock(mutex_t *m, uint32_t ms)
 {
+    sched_require_task();
+
     uint32_t mask = port_enter_critical();
 
     if (m->owner == NULL) {
@@ -91,6 +93,8 @@ mutex_result_t mutex_lock(mutex_t *m, uint32_t ms)
 
 void mutex_unlock(mutex_t *m)
 {
+    sched_require_task();
+
     uint32_t mask = port_enter_critical();
 
     if (m->owner != current_task) {

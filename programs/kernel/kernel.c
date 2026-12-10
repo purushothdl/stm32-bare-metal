@@ -10,14 +10,15 @@
  * Contract: tasks are READY, BLOCKED or WAITING. Every READY task sits in the
  * ready list of its priority, and ready_bitmap has bit p set exactly while
  * list p is not empty. Every BLOCKED task sits in the delayed list, ordered by
- * wake time, soonest first. Every WAITING task sits in the waiters list of the
- * semaphore it waits on (kernel_sem.c), through its event node; if it waits
- * with a timeout it ALSO sits in the delayed list, through its state node, and
- * whichever ends the wait first (a give or the tick) must take it out of the
- * other list. Otherwise a task is in exactly one list, the state node serving
- * the ready and delayed lists. This file owns the ready lists, the bitmap and
- * the delayed list; kernel_sem.c changes them only through the sched_*
- * functions (kernel_private.h). Every tick (1 ms) kernel_tick() wakes the tasks at the front
+ * wake time, soonest first. A WAITING task sits in the waiters list of the
+ * semaphore, queue or mutex it waits on, through its event node; one waiting
+ * for a notification is in no waiters list, only flagged (notify_waiting). With
+ * a timeout it ALSO sits in the delayed list, through its state node, and
+ * whichever ends the wait first (an event or the tick) must take it out of the
+ * other list. A READY or BLOCKED task is in exactly one list, the state node
+ * serving both. This file owns the ready lists, the bitmap and the delayed
+ * list; the other files change them only through the sched_* functions
+ * (kernel_private.h). Every tick (1 ms) kernel_tick() wakes the tasks at the front
  * of the delayed list whose time has come (all of them, a tick can wake
  * several) and picks the most important READY task: the top bit of the
  * bitmap names its priority, the first node of that list is the task. A woken
@@ -26,10 +27,10 @@
  * alone at priority 0 and runs only when nothing else is ready.
  *
  * Who changes a task's state and lists (one writer at a time):
- *   - the task itself blocks, inside a critical section (kernel_delay,
- *     sem_take)
- *   - kernel_tick wakes it, in the SysTick handler (a delay), or sem_give
- *     does, inside a critical section (a signal)
+ *   - the task itself blocks, inside a critical section (kernel_delay, or a
+ *     wait on a semaphore, queue, mutex or notification)
+ *   - kernel_tick wakes it, in the SysTick handler (its time is up), or a
+ *     give, send, receive, unlock or notify does, inside a critical section
  *   - PendSV changes no state: it only swaps stacks
  * SysTick cannot run during a critical section, so a half-done change (a task
  * out of its list but not yet BLOCKED) is never seen.
@@ -79,9 +80,20 @@ __attribute__((weak, noreturn)) void kernel_panic(const char *reason)
     }
 }
 
+/* ---- Misuse check ----------------------------------------------------- */
+
+/* A handler runs on top of whichever task it interrupted, so a blocking call
+   there would block that innocent task. */
+void sched_require_task(void)
+{
+    if (port_in_handler() != 0u) {
+        kernel_panic("blocking call in handler");
+    }
+}
+
 /* ---- State changes (the only places the lists and the bitmap change) --- */
 
-/* The interface other kernel files (kernel_sem.c) use; see kernel_private.h.
+/* The interface the other kernel files use; see kernel_private.h.
    Callers hold the critical section, or are the tick. */
 
 void sched_make_ready(task_t *t)
@@ -124,7 +136,7 @@ void sched_delay_remove(task_t *t)
     list_remove(&t->node);
 }
 
-/* ---- Waiting on an event (used by kernel_sem.c, later the queue) ------ */
+/* ---- Waiting on an event (the semaphore, the queue and the mutex) ----- */
 
 /* Insert t into an event wait list, most important first (equals in arrival
    order). Used by sched_wait_on() and by sched_set_priority() when a waiting
@@ -243,15 +255,8 @@ void sched_reschedule(void)
 
 /* ---- The tick --------------------------------------------------------- */
 
-/* Wake every task at the front of the delayed list whose time has come, then
-   pick. When nothing is due this is one compare. The loop is needed: two
-   tasks can share a wake tick, and waking only the front one would leave the
-   other a tick late for good. The signed difference makes the compare correct
-   across the 32-bit wrap.
-   A task waiting on a semaphore with a timeout is in the delayed list too:
-   when its time comes first, it must also leave the waiters list, or a later
-   give would find it there and wake a task that is not waiting. It is marked
-   timed out, so its sem_take can say so. */
+/* Charge the CPU cycles since the last call to the running task (idle's time is
+   not counted as busy). */
 static void account_cycles(uint32_t now)
 {
     uint32_t delta = now - last_switch_stamp;
@@ -269,6 +274,17 @@ void kernel_account_switch(uint32_t now_cycles, uint32_t switch_cycles)
     switch_hook_cycles = switch_cycles;
 }
 
+/* Wake every task at the front of the delayed list whose time has come, then
+   pick. When nothing is due this is one compare. The loop is needed: two
+   tasks can share a wake tick, and waking only the front one would leave the
+   other a tick late for good. The signed difference makes the compare correct
+   across the 32-bit wrap.
+   A task waiting on an event with a timeout is in the delayed list too:
+   when its time comes first, it must also leave the waiters list, or a later
+   give would find it there and wake a task that is not waiting. It is marked
+   timed out, so its wait can say so. A task waiting for a notification is in
+   no waiters list; only its notify_waiting flag is cleared.
+   Once a second it also closes the CPU load window. */
 void kernel_tick(void)
 {
     tick_count++;
@@ -380,6 +396,9 @@ kernel_task_t *kernel_task_create(const char *name, void (*entry)(void),
                                   uint8_t priority, uint32_t *stack,
                                   uint32_t stack_words)
 {
+    if (current_task != NULL) {        /* set by kernel_start() */
+        kernel_panic("task created after start");
+    }
     if (task_count >= KERNEL_MAX_TASKS) {
         kernel_panic("max tasks");
     }
@@ -427,6 +446,7 @@ kernel_task_t *kernel_task_create(const char *name, void (*entry)(void),
    the loop only after being woken (READY) and run. */
 void kernel_delay(uint32_t ms)
 {
+    sched_require_task();
     if (ms > KERNEL_MAX_DELAY_MS) {
         ms = KERNEL_MAX_DELAY_MS;
     }
@@ -479,6 +499,8 @@ void kernel_notify(kernel_task_t *task, uint32_t bits)
 
 uint32_t kernel_notify_wait(uint32_t ms)
 {
+    sched_require_task();
+
     uint32_t m = port_enter_critical();
     uint32_t bits = current_task->notify_bits;
 

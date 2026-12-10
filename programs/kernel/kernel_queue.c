@@ -50,6 +50,10 @@ static uint8_t *slot(const queue_t *q, uint32_t i)
 
 queue_result_t queue_send(queue_t *q, const void *item, uint32_t ms)
 {
+    if (ms != 0u) {
+        sched_require_task();          /* a handler may send, but not wait */
+    }
+
     uint32_t m = port_enter_critical();
 
     if (!list_is_empty(&q->receivers)) {
@@ -81,6 +85,8 @@ queue_result_t queue_send(queue_t *q, const void *item, uint32_t ms)
 
 queue_result_t queue_receive(queue_t *q, void *out, uint32_t ms)
 {
+    sched_require_task();
+
     uint32_t m = port_enter_critical();
 
     if (q->count != 0u) {

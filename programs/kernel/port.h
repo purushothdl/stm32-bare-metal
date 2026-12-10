@@ -27,6 +27,9 @@ void port_start(uint32_t *first_sp, uint32_t sysclk_hz);
    more urgent runs, or when a critical section ends. */
 void port_request_swap(void);
 
+/* Non-zero while an interrupt or exception handler is running, 0 in a task. */
+uint32_t port_in_handler(void);
+
 /* Put the core to sleep until the next interrupt (used by the idle task). */
 void port_idle(void);
 

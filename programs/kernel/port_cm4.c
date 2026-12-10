@@ -27,6 +27,13 @@
  * PendSV have the same priority, so they never run at the same time.
  */
 
+/* PendSV saves R4-R11 but not S16-S31, so a build that lets the compiler use
+   the FPU would let tasks corrupt each other's floats. __ARM_FP is defined by
+   -mfloat-abi=hard and softfp, not by soft. */
+#ifdef __ARM_FP
+#error "the kernel does not save FPU registers: build with -mfloat-abi=soft"
+#endif
+
 /* ---- Cortex-M4 facts (PM0214) ---------------------------------------- */
 
 #define FRAME_WORDS  8u                /* pushed by the core: 2.3.7 */
@@ -120,6 +127,12 @@ void port_on_switch(void)
 
 /* ---- Setup ------------------------------------------------------------ */
 
+/* Where a task function lands if it returns: its first frame's LR. */
+static void task_returned(void)
+{
+    kernel_panic("task returned");
+}
+
 /* Build the stack of a task that has never run: the hardware frame at the
    top, and below it the R4-R11 block PendSV will pop on the first swap in.
    Registers hold recognisable values so the debugger shows the pops worked. */
@@ -137,7 +150,7 @@ uint32_t *port_stack_init(uint32_t *stack, uint32_t words, void (*entry)(void))
     frame[F_R2]   = 0xA2u;
     frame[F_R3]   = 0xA3u;
     frame[F_R12]  = 0xACu;
-    frame[F_LR]   = 0u;                    /* tasks never return */
+    frame[F_LR]   = (uint32_t)task_returned;  /* tasks must not return */
     frame[F_PC]   = (uint32_t)entry;
     frame[F_XPSR] = XPSR_THUMB;
 
@@ -163,6 +176,12 @@ void port_start(uint32_t *first_sp, uint32_t sysclk_hz)
 void port_request_swap(void)
 {
     SCB->ICSR = SCB_ICSR_PENDSVSET_Msk;      /* PM0214 p.226 */
+}
+
+/* IPSR holds the number of the running exception, 0 in Thread mode (a task). */
+uint32_t port_in_handler(void)
+{
+    return __get_IPSR();
 }
 
 void port_idle(void)
@@ -222,12 +241,14 @@ void MemManage_Handler(void)
     kernel_panic("mpu stack guard");
 }
 
-/* PendSV_Handler: the context switch. Naked and pure assembly: it uses only
-   R0-R3 (which the core already saved) and never calls C, so LR keeps the
-   EXC_RETURN value the core put there on entry (0xFFFFFFFD, a task in Thread
-   mode on PSP).
+/* PendSV_Handler: the context switch. Naked, so the compiler adds no code that
+   would touch R4-R11 before they are saved. It calls one C function,
+   port_on_switch, after they are saved. That call overwrites LR, which holds
+   EXC_RETURN (0xFFFFFFFD, a task in Thread mode on PSP), and may overwrite
+   R0-R3, so LR and R1 are kept on MSP across it.
      save:    push R4-R11 on the old task's stack, then store the LOWERED
               pointer in old->sp (after the push, or the block would be lost)
+     hook:    port_on_switch: stack check, MPU guard, CPU time
      switch:  current_task = next_task
      restore: load PSP from new->sp, pop R4-R11 from it
    then bx lr: the core pops the new task's hardware frame and it resumes. */

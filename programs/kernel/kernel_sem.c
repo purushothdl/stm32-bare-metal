@@ -25,6 +25,8 @@ void sem_init(sem_t *s)
 
 sem_result_t sem_take(sem_t *s, uint32_t ms)
 {
+    sched_require_task();
+
     uint32_t m = port_enter_critical();
 
     if (s->count != 0u) {
