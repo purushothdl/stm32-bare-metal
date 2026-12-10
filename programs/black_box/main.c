@@ -1,6 +1,7 @@
 #include <stddef.h>
 #include "clock.h"
 #include "cli.h"
+#include "detect.h"
 #include "imu_values.h"
 #include "recorder.h"
 #include "uart.h"
@@ -11,19 +12,23 @@
  * keep the second before and after a knock. The sensor is wired as in
  * programs/imu.
  *
- *   status         uptime, readings received and missed, the latest reading
+ *   status         uptime, readings received and missed, the biggest jump since
+ *                  the last status, the latest reading
  *
  * Tasks, most important first:
  *   record         takes each reading (recorder.c)
+ *   detect         looks for knocks (detect.c)
  *   talk           the command line
  */
 
 #define RECORD_PRIORITY 3u
+#define DETECT_PRIORITY 2u
 #define TALK_PRIORITY   1u
 #define STACK_WORDS     256u
 #define TALK_POLL_MS    10u                     /* how often it looks for typed characters */
 
 static baton_task_t *g_record;
+static baton_task_t *g_detect;
 
 /* ---------- commands ---------- */
 
@@ -41,6 +46,7 @@ static void cmd_status(char *args[])
     cli_print_num("up ", baton_ticks() / BATON_TICK_HZ);
     cli_print_num(" s   CPU load ", baton_cpu_load_permille());
     cli_print_num(" / 1000   stack free: record ", baton_stack_free(g_record));
+    cli_print_num(", detect ", baton_stack_free(g_detect));
     cli_print_num(", talk ", baton_stack_free(NULL));
     cli_print_num(" words\r\nbeats ", c.beats);
     cli_print_num("   received ", c.received);
@@ -49,6 +55,8 @@ static void cmd_status(char *args[])
     cli_print_num("   (skipped ", c.skipped);
     cli_print_num(", failed ", c.failed);
     cli_print_num(", lost ", c.lost);
+    cli_print_num(")\r\nbiggest jump ", detect_take_biggest());
+    cli_print_num(" mg since the last status   (dropped ", detect_dropped());
     uart_puts(")\r\n");
     imu_print_short(&values);
 }
@@ -75,6 +83,7 @@ static void talk(void)
 }
 
 static uint32_t record_stack[STACK_WORDS] __attribute__((aligned(32)));
+static uint32_t detect_stack[STACK_WORDS] __attribute__((aligned(32)));
 static uint32_t talk_stack[STACK_WORDS] __attribute__((aligned(32)));
 
 int main(void)
@@ -85,8 +94,12 @@ int main(void)
         uart_puts("\r\nthe sensor does not answer: check the wiring\r\n");
     }
 
+    detect_init();
+
     g_record = baton_task_create("record", recorder_task, RECORD_PRIORITY,
                                  record_stack, STACK_WORDS);
+    g_detect = baton_task_create("detect", detect_task, DETECT_PRIORITY,
+                                 detect_stack, STACK_WORDS);
     baton_task_create("talk", talk, TALK_PRIORITY, talk_stack, STACK_WORDS);
     baton_start(clock_sysclk_hz());             /* does not return */
 }

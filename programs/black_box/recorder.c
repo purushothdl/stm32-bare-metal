@@ -3,6 +3,7 @@
 #include "baton_queue.h"
 #include "clock.h"
 #include "delay.h"
+#include "detect.h"
 #include "mpu6500_dma.h"
 #include "recorder.h"
 #include "spi.h"
@@ -135,7 +136,10 @@ void recorder_task(void)
         g_missing += r.number - last - 1u;  /* 0 when the numbers follow on */
         last = r.number;
         g_received++;
-        if (is_dead(&r)) {
+
+        int dead = is_dead(&r);
+
+        if (dead) {
             g_dead++;
         }
 
@@ -143,6 +147,10 @@ void recorder_task(void)
 
         g_latest = r;
         baton_exit_critical(m);
+
+        if (!dead) {                        /* an unplugged sensor is not a knock */
+            detect_offer(&r);
+        }
     }
 }
 

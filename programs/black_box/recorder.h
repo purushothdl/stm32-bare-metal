@@ -9,7 +9,7 @@
  *
  *   TIM3 (every 1 ms)  --> starts a DMA read of the sensor
  *   DMA interrupt      --> puts the reading in the tray (a Baton queue)
- *   recorder_task      --> empties the tray
+ *   recorder_task      --> empties the tray, and gives Detect a copy of each reading
  *
  * Owns TIM3, SPI1 and DMA2 streams 0 and 3 once the task is running.
  */
