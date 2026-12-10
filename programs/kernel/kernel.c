@@ -293,8 +293,11 @@ void kernel_tick(void)
         }
         list_remove(&t->node);
         if (t->timed) {
-            list_remove(&t->event_node);
-            t->waiting_list = NULL;
+            if (t->waiting_list != NULL) {
+                list_remove(&t->event_node);
+                t->waiting_list = NULL;
+            }
+            t->notify_waiting = 0u;
             t->timed = 0u;
             t->timed_out = 1u;
             if (t->waiting_mutex != NULL) {
@@ -407,6 +410,8 @@ kernel_task_t *kernel_task_create(const char *name, void (*entry)(void),
     list_init(&t->owned_mutexes);
     t->waiting_list = NULL;
     t->waiting_mutex = NULL;
+    t->notify_waiting = 0u;
+    t->notify_bits = 0u;
     task_count++;
     return t;
 }
@@ -448,6 +453,69 @@ void kernel_exit_critical(uint32_t saved)
     port_exit_critical(saved);
 }
 
+void kernel_notify(kernel_task_t *task, uint32_t bits)
+{
+    if (task == NULL || task == &idle_task) {
+        kernel_panic("bad notify task");
+    }
+    if (bits == 0u) {
+        return;
+    }
+
+    uint32_t m = port_enter_critical();
+
+    task->notify_bits |= bits;
+    if (task->notify_waiting != 0u) {
+        task->notify_waiting = 0u;
+        if (task->timed != 0u) {
+            sched_delay_remove(task);
+            task->timed = 0u;
+        }
+        sched_make_ready(task);
+        sched_reschedule();
+    }
+    port_exit_critical(m);
+}
+
+uint32_t kernel_notify_wait(uint32_t ms)
+{
+    uint32_t m = port_enter_critical();
+    uint32_t bits = current_task->notify_bits;
+
+    if (bits != 0u) {
+        current_task->notify_bits = 0u;
+        port_exit_critical(m);
+        return bits;
+    }
+    if (ms == 0u) {
+        port_exit_critical(m);
+        return 0u;
+    }
+
+    sched_leave_ready(current_task);
+    current_task->state = TASK_WAITING;
+    current_task->timed_out = 0u;
+    current_task->notify_waiting = 1u;
+    if (ms != KERNEL_WAIT_FOREVER) {
+        if (ms > KERNEL_MAX_DELAY_MS) {
+            ms = KERNEL_MAX_DELAY_MS;
+        }
+        current_task->timed = 1u;
+        sched_delay_add(current_task, ms);
+    }
+    sched_reschedule();
+    port_exit_critical(m);
+
+    while (current_task->state == TASK_WAITING) {
+    }
+
+    m = port_enter_critical();
+    bits = current_task->notify_bits;
+    current_task->notify_bits = 0u;
+    port_exit_critical(m);
+    return bits;
+}
+
 /* ---- Idle and start --------------------------------------------------- */
 
 /* Runs when nothing else can. WFI sleeps the core until an interrupt (the
@@ -487,6 +555,8 @@ void kernel_start(uint32_t sysclk_hz)
     list_init(&idle_task.owned_mutexes);
     idle_task.waiting_list = NULL;
     idle_task.waiting_mutex = NULL;
+    idle_task.notify_waiting = 0u;
+    idle_task.notify_bits = 0u;
     sched_make_ready(&idle_task);
 
     for (unsigned i = 0u; i < task_count; i++) {

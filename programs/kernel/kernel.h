@@ -80,6 +80,15 @@ uint32_t kernel_switch_hook_cycles(void);
 /* Number of idle WFI sleeps ended by a tick. */
 uint32_t kernel_idle_count(void);
 
+/* Set `bits` in `task`'s 32-bit notification word and wake it if it is waiting
+   in kernel_notify_wait(). Safe from tasks and KERNEL_IRQ_PRIORITY ISRs. */
+void kernel_notify(kernel_task_t *task, uint32_t bits);
+
+/* Wait up to `ms` ticks (KERNEL_WAIT_FOREVER = no limit, 0 = poll) for any
+   non-zero notification bit on the calling task. Returns the pending bitmask
+   and clears it, or 0 on timeout. */
+uint32_t kernel_notify_wait(uint32_t ms);
+
 /* Priority of every interrupt that calls the kernel (NVIC_SetPriority). It is
    the swap level, the one BASEPRI masks, so such a handler can never cut into
    a critical section: it runs before or after one, never in the middle. A

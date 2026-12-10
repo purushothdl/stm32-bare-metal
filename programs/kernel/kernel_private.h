@@ -27,6 +27,8 @@ typedef struct task {
     uint8_t base_priority;              /* original priority from kernel_task_create() */
     volatile uint8_t timed;             /* WAITING with a timeout: node is in the delayed list too */
     volatile uint8_t timed_out;         /* set by the tick when the timeout ended a wait */
+    volatile uint8_t notify_waiting;    /* 1 while blocked in kernel_notify_wait() */
+    volatile uint32_t notify_bits;      /* pending 32-bit task notification flags */
     volatile uint32_t wake_tick;        /* tick at which a BLOCKED or timed WAITING task wakes */
     node_t node;                        /* state node: the ready list, or the delayed list */
     node_t event_node;                  /* event node: a semaphore's, queue's or mutex's wait list */
