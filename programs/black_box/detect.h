@@ -2,7 +2,9 @@
 #define DETECT_H
 
 #include <stdint.h>
-#include "recorder.h"
+#include "sampler.h"
+
+#define KNOCK_MG        3500u               /* a first guess, between movement and a tap */
 
 /*
  * Looks for knocks.
@@ -11,7 +13,7 @@
  *   detect_task    --> compares it with the reading 1 ms before
  *
  * A jump is how much the acceleration changed in that 1 ms, in mg, the changes
- * on X, Y and Z added together.
+ * on X, Y and Z added together. A jump of KNOCK_MG or more is a knock.
  */
 
 /* Before baton_start(): the tray. */

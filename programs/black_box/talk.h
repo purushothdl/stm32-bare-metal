@@ -1,0 +1,20 @@
+#ifndef TALK_H
+#define TALK_H
+
+#include "baton.h"
+
+/*
+ * The Talk task: the command line.
+ *
+ *   status         uptime, readings received and missed, the biggest jump since
+ *                  the last status, the latest reading
+ *   knock          whether a knock has been saved, and the readings around it
+ *   arm            forget the knock and wait for the next one
+ */
+
+/* Before baton_start(): the tasks whose free stack `status` shows. */
+void talk_init(baton_task_t *record, baton_task_t *detect);
+
+void talk_task(void);
+
+#endif

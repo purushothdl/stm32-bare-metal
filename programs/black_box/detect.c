@@ -2,6 +2,7 @@
 #include "baton_queue.h"
 #include "detect.h"
 #include "imu_values.h"
+#include "recorder.h"
 
 #define TRAY_LENGTH     16u                 /* so Detect may be about 16 ms late */
 
@@ -54,6 +55,9 @@ void detect_task(void)
 
             if (jump > g_biggest) {
                 g_biggest = jump;
+            }
+            if (jump >= KNOCK_MG) {
+                recorder_knock(r.number);
             }
         }
         last_number = r.number;
