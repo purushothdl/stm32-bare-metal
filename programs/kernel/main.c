@@ -1,5 +1,5 @@
 #include "stm32f4xx.h"
-#include "kernel.h"
+#include "baton.h"
 
 /*
  * 32-bit task notifications demo: one worker task listening to multiple event
@@ -10,7 +10,7 @@
  *   - btn_task    (prio 3, every 170 ms) -> BIT_BUTTON    (bit 1)
  *   - timer_task  (prio 1, every 250 ms) -> BIT_HEARTBEAT (bit 2)
  *
- * worker_task (prio 4, highest) blocks on kernel_notify_wait(300u). When one
+ * worker_task (prio 4, highest) blocks on baton_notify_wait(300u). When one
  * or more bits are set, it receives the OR'd mask and handles each set bit.
  */
 
@@ -26,7 +26,7 @@ static uint32_t stack_sensor[STACK_WORDS] __attribute__((aligned(32)));
 static uint32_t stack_btn[STACK_WORDS]    __attribute__((aligned(32)));
 static uint32_t stack_timer[STACK_WORDS]  __attribute__((aligned(32)));
 
-static kernel_task_t *worker_task;
+static baton_task_t *worker_task;
 
 static volatile uint32_t sensor_rx, btn_rx, hb_rx, rx_timeouts;
 static volatile uint32_t sensor_latest;
@@ -43,10 +43,10 @@ static void led_init(void)
 
 static void delay_until(uint32_t target)
 {
-    int32_t rem = (int32_t)(target - kernel_ticks());
+    int32_t rem = (int32_t)(target - baton_ticks());
 
     if (rem > 0) {
-        kernel_delay((uint32_t)rem);
+        baton_delay((uint32_t)rem);
     }
 }
 
@@ -59,7 +59,7 @@ static void entry_sensor(void)
         delay_until(next);
         sample = sample + 1u;
         sensor_latest = sample;
-        kernel_notify(worker_task, BIT_SENSOR);
+        baton_notify(worker_task, BIT_SENSOR);
         next = next + 50u;
     }
 }
@@ -70,7 +70,7 @@ static void entry_btn(void)
 
     for (;;) {
         delay_until(next);
-        kernel_notify(worker_task, BIT_BUTTON);
+        baton_notify(worker_task, BIT_BUTTON);
         next = next + 170u;
     }
 }
@@ -81,7 +81,7 @@ static void entry_timer(void)
 
     for (;;) {
         delay_until(next);
-        kernel_notify(worker_task, BIT_HEARTBEAT);
+        baton_notify(worker_task, BIT_HEARTBEAT);
         next = next + 250u;
     }
 }
@@ -89,7 +89,7 @@ static void entry_timer(void)
 static void entry_worker(void)
 {
     for (;;) {
-        uint32_t ev = kernel_notify_wait(300u);
+        uint32_t ev = baton_notify_wait(300u);
 
         if (ev == 0u) {
             rx_timeouts = rx_timeouts + 1u;
@@ -111,9 +111,9 @@ static void entry_worker(void)
 int main(void)
 {
     led_init();
-    worker_task = kernel_task_create("worker", entry_worker, 4u, stack_worker, STACK_WORDS);
-    kernel_task_create("btn",    entry_btn,    3u, stack_btn,    STACK_WORDS);
-    kernel_task_create("sensor", entry_sensor, 2u, stack_sensor, STACK_WORDS);
-    kernel_task_create("timer",  entry_timer,  1u, stack_timer,  STACK_WORDS);
-    kernel_start(SYSCLK_HZ);            /* does not return */
+    worker_task = baton_task_create("worker", entry_worker, 4u, stack_worker, STACK_WORDS);
+    baton_task_create("btn",    entry_btn,    3u, stack_btn,    STACK_WORDS);
+    baton_task_create("sensor", entry_sensor, 2u, stack_sensor, STACK_WORDS);
+    baton_task_create("timer",  entry_timer,  1u, stack_timer,  STACK_WORDS);
+    baton_start(SYSCLK_HZ);            /* does not return */
 }

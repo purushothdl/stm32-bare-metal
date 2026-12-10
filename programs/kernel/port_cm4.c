@@ -1,106 +1,80 @@
 #include <stddef.h>
 #include "stm32f4xx.h"
-#include "kernel.h"
+#include "internal.h"
 #include "port.h"
-#include "kernel_private.h"
 
 /*
- * Cortex-M4 port: how tasks are started, swapped and protected.
+ * The Cortex-M4 port: starting, swapping and guarding tasks.
  *
- * What a task's stack holds while the task is NOT running:
+ * The stack of a task that is not running:
  *
- *      stack[]  (grows down, high addresses at the bottom)
- *      +----------------------+  <- stack[0]  (lowest address)
- *      |  unused              |
- *      +----------------------+  <- task.sp   (PendSV loads PSP from here)
- *      |  R4  ...  R11        |  8 words pushed by PendSV (software)
- *      +----------------------+
- *      |  R0-R3, R12, LR,     |  8 words pushed by the core (hardware)
- *      |  PC, xPSR            |
- *      +----------------------+  <- stack[words], the top
+ *      high addresses
+ *      +--------------------+  <- &stack[words]
+ *      |  ...               |  the task's own use
+ *      +--------------------+
+ *      |  xPSR, PC, LR, R12 |  8 words pushed by the core
+ *      |  R3 - R0           |
+ *      +--------------------+
+ *      |  R11 - R4          |  8 words pushed by PendSV
+ *      +--------------------+  <- task->sp
+ *      |  unused            |
+ *      +--------------------+
+ *      |  32-byte MPU guard |
+ *      +--------------------+  <- &stack[0]
+ *      low addresses
  *
- * A brand-new task gets the same picture by hand, so the first swap into it
- * looks exactly like resuming a task that was swapped out before.
- *
- * Shared state: current_task and next_task are written by the scheduler
- * (SysTick or a task inside a critical section) and by PendSV. SysTick and
- * PendSV have the same priority, so they never run at the same time.
+ * A new task's stack is filled in the same way by hand, so the first swap to
+ * it is like any other. PM0214 is ST's Cortex-M4 programming manual.
  */
 
-/* PendSV saves R4-R11 but not S16-S31, so a build that lets the compiler use
-   the FPU would let tasks corrupt each other's floats. __ARM_FP is defined by
-   -mfloat-abi=hard and softfp, not by soft. */
+/* PendSV does not save S16-S31, so tasks using the FPU would corrupt each
+   other. __ARM_FP is defined by -mfloat-abi=hard and softfp, not by soft. */
 #ifdef __ARM_FP
-#error "the kernel does not save FPU registers: build with -mfloat-abi=soft"
+#error "Baton does not save FPU registers: build with -mfloat-abi=soft"
 #endif
 
-/* ---- Cortex-M4 facts (PM0214) ---------------------------------------- */
+#define FRAME_WORDS  8u                 /* pushed by the core (PM0214 2.3.7) */
+#define SW_REG_WORDS 8u                 /* R4-R11, pushed by PendSV */
 
-#define FRAME_WORDS  8u                /* pushed by the core: 2.3.7 */
-#define SW_REG_WORDS 8u                /* R4-R11, pushed by PendSV */
-
-/* Hardware frame word order, lowest address first. */
+/* The core's frame, lowest address first. */
 enum { F_R0, F_R1, F_R2, F_R3, F_R12, F_LR, F_PC, F_XPSR };
 
-/* xPSR bit 24 is the Thumb bit. A frame with it clear faults on return
-   (PM0214 p.23). */
-#define XPSR_THUMB   0x01000000u
+/* The Thumb bit. A frame without it faults on return (PM0214 p.23). */
+#define XPSR_THUMB 0x01000000u
 
-/* EXC_RETURN 0xFFFFFFFD: return to Thread mode, pop the frame from PSP, keep
-   running on PSP (PM0214 Table 18). Kept as text so the asm below can use it. */
-#define EXC_RETURN_THREAD_PSP_STR "0xFFFFFFFD"
-
-/* PendSV must be the lowest priority. The F446 implements 4 priority bits
-   (__NVIC_PRIO_BITS), so 15 is the lowest. SHPR3.PRI_14, PM0214 p.234.
-   SysTick_Config() puts SysTick at the same lowest priority. */
+/* PendSV, SysTick and every handler that calls Baton share the lowest
+   priority, so none can cut into another, and a swap waits for all of them.
+   The F446 has 4 priority bits, so the lowest is 15 (PM0214 p.234). */
 #define SWAP_PRIORITY ((1u << __NVIC_PRIO_BITS) - 1u)
 
-/* The priority kernel.h tells interrupt handlers to use must be the swap level. */
-_Static_assert(KERNEL_IRQ_PRIORITY == SWAP_PRIORITY, "KERNEL_IRQ_PRIORITY must be the swap level");
-
-/* BASEPRI blocks every exception whose priority value is >= BASEPRI (PM0214
-   p.25). Only bits 7:4 are implemented, so level 15 is written as 0xF0. That
-   level is SysTick's and PendSV's, the only things that can swap tasks. */
+/* BASEPRI holds back that level. The bits sit at the top of the byte: 0xF0
+   (PM0214 p.25). */
 #define SWAP_MASK (SWAP_PRIORITY << (8u - __NVIC_PRIO_BITS))
 
-/* SysTick_Config() writes STK_LOAD = N-1, selects the processor clock and
-   enables the counter and its interrupt (PM0214 4.5.1, 4.5.2). */
+/* A 32-byte region (SIZE 4 = 2^5 bytes) with no access: AP and TEX stay 0.
+   PM0214 4.2. */
+#define MPU_GUARD_RASR (MPU_RASR_XN_Msk | MPU_RASR_S_Msk | MPU_RASR_C_Msk |    \
+                        (4u << MPU_RASR_SIZE_Pos) | MPU_RASR_ENABLE_Msk)
 
-/* MPU Region 0: 32-byte no-access guard at the bottom of the active task's
-   stack (PM0214 4.2, Table 41-43). SIZE=4 -> 2^(4+1)=32 B; AP=0 -> No access;
-   XN=1; Internal SRAM attributes (TEX=0, C=1, B=0, S=1); SRD=0. */
-#define MPU_GUARD_RASR (MPU_RASR_XN_Msk | (0u << MPU_RASR_AP_Pos) |            \
-                        (0u << MPU_RASR_TEX_Pos) | MPU_RASR_S_Msk |            \
-                        MPU_RASR_C_Msk | (4u << MPU_RASR_SIZE_Pos) |           \
-                        MPU_RASR_ENABLE_Msk)
+_Static_assert(BATON_IRQ_PRIORITY == SWAP_PRIORITY, "BATON_IRQ_PRIORITY must be the swap level");
+_Static_assert(offsetof(struct baton_task, sp) == 0, "PendSV assembly needs sp first");
 
-static volatile uint32_t mpu_cfsr  __attribute__((used));
-static volatile uint32_t mpu_mmfar __attribute__((used));
+/* For the debugger: what MemManage_Handler saw. */
+static volatile uint32_t mpu_cfsr;
+static volatile uint32_t mpu_mmfar;
 
-_Static_assert(offsetof(task_t, sp) == 0, "PendSV assembly needs sp first");
-
-static void dwt_init(void)
-{
-    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
-    DWT->CYCCNT = 0u;
-    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
-}
-
-uint32_t port_cycles(void)
-{
-    return DWT->CYCCNT;
-}
+/* ---- Stack guard ------------------------------------------------------- */
 
 static void mpu_set_guard(const uint32_t *stack_base)
 {
     MPU->RASR = 0u;
-    MPU->RBAR = ((uint32_t)stack_base & MPU_RBAR_ADDR_Msk) |
-                MPU_RBAR_VALID_Msk | 0u;
+    MPU->RBAR = ((uint32_t)stack_base & MPU_RBAR_ADDR_Msk) | MPU_RBAR_VALID_Msk;
     MPU->RASR = MPU_GUARD_RASR;
     __DSB();
     __ISB();
 }
 
+/* PRIVDEFENA keeps all other memory accessible as if the MPU were off. */
 static void mpu_init(const uint32_t *first_stack_base)
 {
     SCB->SHCSR |= SCB_SHCSR_MEMFAULTENA_Msk;
@@ -111,94 +85,124 @@ static void mpu_init(const uint32_t *first_stack_base)
     __ISB();
 }
 
-/* Called by PendSV after saving current_task->sp: disable Region 0 so
-   kernel_check_stack() can inspect the outgoing stack's bottom words, then
-   arm Region 0 for the incoming task and account CPU cycles. */
-void port_on_switch(void)
+/* A task touched its guard. */
+void MemManage_Handler(void)
 {
-    uint32_t t0 = DWT->CYCCNT;
-
-    MPU->RASR = 0u;
-    __DSB();
-    kernel_check_stack();
-    mpu_set_guard(next_task->stack_base);
-    kernel_account_switch(t0, DWT->CYCCNT - t0);
+    mpu_cfsr = SCB->CFSR;
+    mpu_mmfar = SCB->MMFAR;
+    baton_panic("mpu stack guard");
 }
 
-/* ---- Setup ------------------------------------------------------------ */
+/* ---- Starting ---------------------------------------------------------- */
 
-/* Where a task function lands if it returns: its first frame's LR. */
+/* Where a task function lands if it returns. */
 static void task_returned(void)
 {
-    kernel_panic("task returned");
+    baton_panic("task returned");
 }
 
-/* Build the stack of a task that has never run: the hardware frame at the
-   top, and below it the R4-R11 block PendSV will pop on the first swap in.
-   Registers hold recognisable values so the debugger shows the pops worked. */
+/* The register values are arbitrary, just easy to recognise in a debugger. */
 uint32_t *port_stack_init(uint32_t *stack, uint32_t words, void (*entry)(void))
 {
     uint32_t *sp = &stack[words] - FRAME_WORDS - SW_REG_WORDS;
     uint32_t *frame = sp + SW_REG_WORDS;
 
-    for (uint32_t i = 0; i < SW_REG_WORDS; i++) {
-        sp[i] = 0xC4u + i;                 /* R4..R11 */
+    for (uint32_t i = 0u; i < SW_REG_WORDS; i++) {
+        sp[i] = 0xC4u + i;              /* R4 to R11 */
     }
-
     frame[F_R0]   = 0xA0u;
     frame[F_R1]   = 0xA1u;
     frame[F_R2]   = 0xA2u;
     frame[F_R3]   = 0xA3u;
     frame[F_R12]  = 0xACu;
-    frame[F_LR]   = (uint32_t)task_returned;  /* tasks must not return */
+    frame[F_LR]   = (uint32_t)task_returned;
     frame[F_PC]   = (uint32_t)entry;
     frame[F_XPSR] = XPSR_THUMB;
-
     return sp;
 }
 
-/* The first task is started by SVC, not by PendSV, so its R4-R11 block is
-   skipped: PSP points at the hardware frame. */
+static void dwt_init(void)
+{
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CYCCNT = 0u;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+}
+
+/* SVC starts the first task. It pops only the core's frame, so PSP skips the
+   R4-R11 block. SysTick_Config() gives the tick the lowest priority. */
 void port_start(uint32_t *first_sp, uint32_t sysclk_hz)
 {
-    uint32_t reload = sysclk_hz / KERNEL_TICK_HZ;
+    uint32_t reload = sysclk_hz / BATON_TICK_HZ;
 
     dwt_init();
     mpu_init(current_task->stack_base);
     NVIC_SetPriority(PendSV_IRQn, SWAP_PRIORITY);
     __set_PSP((uint32_t)(first_sp + SW_REG_WORDS));
     if (reload == 0u || SysTick_Config(reload) != 0u) {
-        kernel_panic("systick reload");
+        baton_panic("systick reload");
     }
     __asm volatile ("svc 0");
 }
 
+/* LR = 0xFFFFFFFD leaves the exception into Thread mode on PSP (PM0214 Table
+   18): the first task. What is left on MSP is main()'s, never used again. */
+__attribute__((naked)) void SVC_Handler(void)
+{
+    __asm volatile (
+        "ldr lr, =0xFFFFFFFD \n"
+        "bx  lr              \n");
+}
+
+/* ---- Swapping ---------------------------------------------------------- */
+
 void port_request_swap(void)
 {
-    SCB->ICSR = SCB_ICSR_PENDSVSET_Msk;      /* PM0214 p.226 */
+    SCB->ICSR = SCB_ICSR_PENDSVSET_Msk; /* PM0214 p.226 */
 }
 
-/* IPSR holds the number of the running exception, 0 in Thread mode (a task). */
-uint32_t port_in_handler(void)
+/* Called by PendSV between the old task and the new. The guard is off while
+   the old stack's is checked. */
+void port_on_switch(void)
 {
-    return __get_IPSR();
+    uint32_t start = DWT->CYCCNT;
+
+    MPU->RASR = 0u;
+    __DSB();
+    task_check_stack();
+    mpu_set_guard(next_task->stack_base);
+    stats_on_switch(start, DWT->CYCCNT - start);
 }
 
-void port_idle(void)
+/* The context switch. Naked, so the compiler adds nothing that would touch
+   R4-R11 before they are saved. The C call overwrites LR (which holds
+   EXC_RETURN) and may overwrite R1, so both are kept on MSP across it. */
+__attribute__((naked)) void PendSV_Handler(void)
 {
-    __WFI();
+    __asm volatile (
+        "mrs    r0, psp             \n"
+        "stmdb  r0!, {r4-r11}       \n"
+        "ldr    r1, =current_task   \n"
+        "ldr    r2, [r1]            \n"
+        "str    r0, [r2]            \n"   /* current_task->sp = r0 */
+
+        "push   {r1, lr}            \n"
+        "bl     port_on_switch      \n"
+        "pop    {r1, lr}            \n"
+
+        "ldr    r3, =next_task      \n"
+        "ldr    r2, [r3]            \n"
+        "str    r2, [r1]            \n"   /* current_task = next_task */
+        "ldr    r0, [r2]            \n"   /* r0 = current_task->sp */
+        "ldmia  r0!, {r4-r11}       \n"
+        "msr    psp, r0             \n"
+        "bx     lr                  \n");
 }
 
-/* ---- Critical section ------------------------------------------------- */
+/* ---- Critical sections ------------------------------------------------- */
 
-/* Returns the previous BASEPRI so that exit can restore it, not clear it. The
-   "memory" clobber inside __set_BASEPRI keeps the compiler from moving the
-   protected accesses out of the section. PM0214 does not say when a BASEPRI
-   write takes effect relative to the next instruction (MSR, p.187; BASEPRI,
-   p.25), so the ISB (p.185: flushes the pipeline, later instructions are
-   fetched again) is kept as the conservative choice: it costs a few cycles.
-   Exit has no ISB: the swap pended while masked may land a few instructions
-   late, and kernel_delay's wait loop covers that. */
+/* PM0214 does not say when a BASEPRI write takes effect, so the ISB makes sure
+   it has. Exit needs none: a swap landing a few instructions late is expected
+   (see sched_wait_end()). */
 uint32_t port_enter_critical(void)
 {
     uint32_t saved = __get_BASEPRI();
@@ -213,61 +217,25 @@ void port_exit_critical(uint32_t saved)
     __set_BASEPRI(saved);
 }
 
-/* ---- Exception handlers ----------------------------------------------- */
+/* ---- Small things ------------------------------------------------------ */
 
-/* SVC_Handler: nothing is saved or switched. It only chooses how to leave the
-   exception: with LR = 0xFFFFFFFD the core pops the frame from PSP. The 8 words
-   the SVC itself pushed on MSP are abandoned, harmless as main() never runs
-   again. Naked: no compiler prologue touching LR or the stack. */
-__attribute__((naked)) void SVC_Handler(void)
-{
-    __asm volatile (
-        "ldr lr, =" EXC_RETURN_THREAD_PSP_STR "\n"
-        "bx  lr \n");
-}
-
-/* The tick: the scheduler does the work, in kernel.c. */
 void SysTick_Handler(void)
 {
-    kernel_tick();
+    sched_tick();
 }
 
-/* MemManage_Handler: fires immediately when a task touches its 32-byte MPU
-   stack guard (even on a single instruction past the boundary). */
-void MemManage_Handler(void)
+/* IPSR is the number of the running exception, 0 in a task. */
+uint32_t port_in_handler(void)
 {
-    mpu_cfsr  = SCB->CFSR;
-    mpu_mmfar = SCB->MMFAR;
-    kernel_panic("mpu stack guard");
+    return __get_IPSR();
 }
 
-/* PendSV_Handler: the context switch. Naked, so the compiler adds no code that
-   would touch R4-R11 before they are saved. It calls one C function,
-   port_on_switch, after they are saved. That call overwrites LR, which holds
-   EXC_RETURN (0xFFFFFFFD, a task in Thread mode on PSP), and may overwrite
-   R0-R3, so LR and R1 are kept on MSP across it.
-     save:    push R4-R11 on the old task's stack, then store the LOWERED
-              pointer in old->sp (after the push, or the block would be lost)
-     hook:    port_on_switch: stack check, MPU guard, CPU time
-     switch:  current_task = next_task
-     restore: load PSP from new->sp, pop R4-R11 from it
-   then bx lr: the core pops the new task's hardware frame and it resumes. */
-__attribute__((naked)) void PendSV_Handler(void)
+void port_idle(void)
 {
-    __asm volatile (
-        "mrs    r0, psp             \n"
-        "stmdb  r0!, {r4-r11}       \n"
-        "ldr    r1, =current_task   \n"
-        "ldr    r2, [r1]            \n"
-        "str    r0, [r2]            \n"   /* current_task->sp = r0 */
-        "push   {r1, lr}            \n"   /* preserve &current_task + EXC_RETURN (8-byte aligned) */
-        "bl     port_on_switch      \n"
-        "pop    {r1, lr}            \n"
-        "ldr    r3, =next_task      \n"
-        "ldr    r2, [r3]            \n"
-        "str    r2, [r1]            \n"   /* current_task = next_task */
-        "ldr    r0, [r2]            \n"   /* r0 = new task's saved sp */
-        "ldmia  r0!, {r4-r11}       \n"
-        "msr    psp, r0             \n"
-        "bx     lr                  \n");
+    __WFI();
+}
+
+uint32_t port_cycles(void)
+{
+    return DWT->CYCCNT;
 }
