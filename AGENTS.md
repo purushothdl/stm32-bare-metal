@@ -60,7 +60,7 @@ A separate ARM64 Linux dev machine, not the STM32 board. Reach it with `ssh code
 
 ## FreeRTOS reference (read-only)
 
-A shallow clone of FreeRTOS-Kernel V11.3.3 sits beside this repo at `../FreeRTOS-Kernel/` (`tasks.c`, `queue.c`, `list.c`, `portable/GCC/ARM_CM4F/port.c`). It is for checking claims about how FreeRTOS does something while building `programs/kernel/`: open the file and quote the line, do not answer from memory. Form our own design first, then compare. Never copy code from it into the kernel; never edit it.
+A shallow clone of FreeRTOS-Kernel V11.3.3 sits beside this repo at `../FreeRTOS-Kernel/` (`tasks.c`, `queue.c`, `list.c`, `portable/GCC/ARM_CM4F/port.c`). It is for checking claims about how FreeRTOS does something while working on Baton, the RTOS kernel (its own repo, beside this one at `../baton-rtos/`): open the file and quote the line, do not answer from memory. Form our own design first, then compare. Never copy code from it into the kernel; never edit it.
 
 ## Skills
 
