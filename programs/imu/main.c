@@ -7,6 +7,7 @@
 #include "imu_dma.h"
 #include "imu_values.h"
 #include "mpu6500.h"
+#include "mpu6500_dma.h"
 #include "spi.h"
 #include "uart.h"
 
@@ -38,8 +39,8 @@
  *   speed <6-7>    SPI rate: 6 = 703 kHz, 7 = 351 kHz. The limit is 1 MHz (p.16).
  *
  * Files: main.c         the commands
- *        imu_dma.c      reading by DMA, once or as a stream
- *        imu_values.c   bytes to numbers, and printing them
+ *        imu_dma.c      reading by DMA as a stream
+ *        lib/devices    mpu6500_dma.c (one DMA read), imu_values.c (bytes to numbers)
  *
  * Mode 0 is an assumption: the datasheet says data is latched on the rising
  * edge and changes on the falling edge (p.34) and gives no mode number.
@@ -110,14 +111,14 @@ static void cmd_dma(char *args[])
     imu_values_t values;
     (void)args;
 
-    imu_dma_start();
-    if (!imu_dma_finish()) {
+    mpu6500_dma_start(MPU6500_DMA_POLL);
+    if (!mpu6500_dma_finish()) {
         uart_puts("DMA read failed (error flag or timeout)\r\n");
         return;
     }
-    imu_decode(imu_dma_data(), &values);
+    imu_decode(mpu6500_dma_data(), &values);
 
-    print_bytes(uart_putc, imu_dma_data(), MPU6500_SAMPLE_LEN, MPU6500_SAMPLE_LEN);
+    print_bytes(uart_putc, mpu6500_dma_data(), MPU6500_SAMPLE_LEN, MPU6500_SAMPLE_LEN);
     imu_print_long(&values);
 }
 
@@ -149,13 +150,13 @@ static void cmd_time(char *args[])
 
     /* DMA: busy in start, free while the bytes move, busy again in finish */
     t0 = cycles_now();
-    imu_dma_start();
+    mpu6500_dma_start(MPU6500_DMA_POLL);
     uint32_t started = cycles_since(t0);
-    while (!imu_dma_arrived() && passes < TIME_POLL_LIMIT) {
+    while (!mpu6500_dma_arrived() && passes < TIME_POLL_LIMIT) {
         passes++;                           /* stands for other work the CPU could do */
     }
     uint32_t arrived = cycles_since(t0);
-    int ok = imu_dma_finish();
+    int ok = mpu6500_dma_finish();
     uint32_t total = cycles_since(t0);
 
     if (!ok) {
@@ -345,7 +346,7 @@ int main(void)
     clock_init();
     uart_init();
     spi_init(g_br, IMU_SPI_MODE);
-    imu_dma_init();
+    mpu6500_dma_init();
     delay_ms(POWER_UP_MS);
     mpu6500_reset();
     uart_puts("\r\nMPU-6500 reset done\r\n");

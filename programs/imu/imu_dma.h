@@ -5,20 +5,10 @@
 #include "mpu6500.h"
 
 /*
- * Reading the MPU-6500 sample by DMA: one read at a time, or a stream at a fixed
- * rate. SPI1 must already be set up (spi_init). While a read or a stream is
- * running, SPI1 belongs to this module: no polled sensor access. A stream also
- * uses SysTick for its timing, so no delay_us() or delay_ms() while it runs.
+ * Reading the MPU-6500 by DMA at a fixed rate. While a stream runs, SPI1 belongs
+ * to it: no polled sensor access, and no single mpu6500_dma reads. It also uses
+ * SysTick for its timing, so no delay_us() or delay_ms() while it runs.
  */
-void imu_dma_init(void);                    /* once: the DMA clock */
-
-/* One read. start() returns while the bytes are still moving. arrived() turns
-   true when the transfer has ended, well or with an error. finish() waits for
-   that, frees SPI1 and returns 0 on an error or a timeout. */
-void imu_dma_start(void);
-int imu_dma_arrived(void);
-int imu_dma_finish(void);
-const uint8_t *imu_dma_data(void);          /* the sample bytes, valid after a good finish() */
 
 /* A stream: TIM3 starts each read, the DMA interrupt finishes it. */
 #define IMU_STREAM_MIN_HZ   20u             /* keeps TIM3's ARR inside 16 bits */

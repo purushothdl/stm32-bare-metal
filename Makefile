@@ -8,6 +8,8 @@
 # lib/devices/ -> drivers for off-board parts (rc522, mpu6500, ...)
 #               both are shared by the multi-file programs; unused code is
 #               dropped by --gc-sections
+# Baton (the RTOS, ../baton-rtos) is compiled in when a program
+# includes a baton header. Not with delay.h or cycles.h: they take over SysTick.
 # examples/  -> C sources compiled only to assembly for study (never flashed)
 
 BUILD := build
@@ -20,6 +22,7 @@ OBJDUMP := arm-none-eabi-objdump
 
 CPUFLAGS := -mcpu=cortex-m4 -mthumb -mfloat-abi=soft
 CMSIS_DIR := cmsis
+BATON ?= ../baton-rtos
 # Optimisation level for the board programs. Every build recompiles every file,
 # so switching needs no clean: make flash PROGRAM=uart_dma OPT=0 (to debug)
 OPT ?= 2
@@ -45,11 +48,17 @@ program:
 	@mkdir -p $(BUILD)/$(P)
 	@if [ -f programs/$(P)/main.c ]; then srcs="$(wildcard programs/$(P)/*.c) $(wildcard lib/core/*.c) $(wildcard lib/devices/*.c)"; \
 	else srcs="programs/$(P).c"; fi; \
+	incs=""; \
+	if grep -qs '#include "baton' programs/$(P)/*.[ch] programs/$(P).c; then \
+		[ -f $(BATON)/include/baton.h ] || { echo "$(P) needs Baton: not found in $(BATON)"; exit 1; }; \
+		srcs="$$srcs $(wildcard $(BATON)/src/*.c $(BATON)/port/*.c)"; \
+		incs="-I$(BATON)/include -I$(BATON)/src"; \
+	fi; \
 	objs=""; \
 	for f in $$srcs; do \
 		o=$(BUILD)/$(P)/$$(basename $$f .c).o; objs="$$objs $$o"; \
 		printf '  CC      %s\n' "$$f"; \
-		$(CC) $(CFLAGS) -c $$f -o $$o || exit 1; \
+		$(CC) $(CFLAGS) $$incs -c $$f -o $$o || exit 1; \
 	done; \
 	$(CC) $(CPUFLAGS) -c startup.s -o $(BUILD)/$(P)/startup.o && \
 	$(CC) $(LDFLAGS) -Wl,-Map=$(BUILD)/$(P)/$(P).map \
