@@ -31,6 +31,7 @@ static uint32_t g_reading_number;           /* the beat that started the running
 /* Written by the task. */
 static volatile uint32_t g_received;
 static volatile uint32_t g_missing;
+static volatile uint32_t g_dead;
 static reading_t g_latest;
 
 /* ---------- handlers ---------- */
@@ -103,6 +104,24 @@ static void timer_start(void)
 
 /* ---------- the task ---------- */
 
+/* SPI clocks in 15 bytes even with nothing connected: the line then usually
+   reads all 0s or all 1s. A live sensor never does, because gravity, the
+   temperature and noise are all in the bytes. */
+static int is_dead(const reading_t *r)
+{
+    uint8_t first = r->bytes[0];
+
+    if (first != 0x00u && first != 0xFFu) {
+        return 0;
+    }
+    for (uint32_t i = 1u; i < MPU6500_SAMPLE_LEN; i++) {
+        if (r->bytes[i] != first) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 void recorder_task(void)
 {
     uint32_t last = 0u;
@@ -116,6 +135,9 @@ void recorder_task(void)
         g_missing += r.number - last - 1u;  /* 0 when the numbers follow on */
         last = r.number;
         g_received++;
+        if (is_dead(&r)) {
+            g_dead++;
+        }
 
         uint32_t m = baton_enter_critical();
 
@@ -130,6 +152,7 @@ void recorder_counts(recorder_counts_t *c)
 
     c->received = g_received;
     c->missing = g_missing;
+    c->dead = g_dead;
     c->skipped = g_skipped;
     c->failed = g_failed;
     c->lost = g_lost;

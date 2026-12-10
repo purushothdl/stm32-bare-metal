@@ -25,6 +25,7 @@ typedef struct {
     uint32_t beats;                         /* readings that should exist */
     uint32_t received;                      /* readings that reached the task */
     uint32_t missing;                       /* gaps in the numbers the task received */
+    uint32_t dead;                          /* received, but with no sensor behind them */
     /* Why readings went missing: */
     uint32_t skipped;                       /* the last read was still running */
     uint32_t failed;                        /* the DMA reported an error */

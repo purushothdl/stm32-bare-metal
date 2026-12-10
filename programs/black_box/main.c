@@ -45,6 +45,7 @@ static void cmd_status(char *args[])
     cli_print_num(" words\r\nbeats ", c.beats);
     cli_print_num("   received ", c.received);
     cli_print_num("   missing ", c.missing);
+    cli_print_num("   dead ", c.dead);
     cli_print_num("   (skipped ", c.skipped);
     cli_print_num(", failed ", c.failed);
     cli_print_num(", lost ", c.lost);
