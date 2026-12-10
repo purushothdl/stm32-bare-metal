@@ -1,45 +1,47 @@
 #include "stm32f4xx.h"
 #include "kernel.h"
-#include "kernel_mutex.h"
+#include "kernel_queue.h"
 
 /*
- * Step 9c part 2: transitive priority inheritance chain (H -> m1 -> L1 -> m2 -> L2).
+ * Tagged-event queue demo: one worker task listening to multiple event
+ * sources through a single queue_t (no queue sets needed).
  *
- * Repeating 500 ms schedule with four tasks:
- *   L2 (prio 1) wakes at +0 ms, locks m2, does 60 ms of busy work, unlocks m2.
- *   L1 (prio 2) wakes at +10 ms, locks m1, then blocks on m2 (boosting L2: 1 -> 2).
- *               Once it gets m2, does 10 ms of busy work, unlocks m2, unlocks m1.
- *   H  (prio 4) wakes at +20 ms, blocks on m1. That must boost L1 (2 -> 4),
- *               re-sort L1 in m2.waiters, AND propagate to L2 (2 -> 4).
- *   M  (prio 3) wakes at +30 ms, does 200 ms of unrelated busy work (never
- *               touches m1 or m2).
+ * Three producers push `app_event_t` structs into `evt_q`:
+ *   - sensor_task (prio 2, every 50 ms)  -> EVT_SENSOR
+ *   - btn_task    (prio 3, every 170 ms) -> EVT_BUTTON
+ *   - timer_task  (prio 1, every 250 ms) -> EVT_HEARTBEAT
  *
- * Without chains: L2 stays at prio 2, so M (prio 3) preempts L2 for 200 ms and
- * H waits ~250 ms (`m_during_h == m_runs`).
- * With chains: L2 inherits prio 4 through L1, so M cannot preempt L2 or L1.
- * L2 finishes at ~60 ms, L1 finishes at ~70 ms, H gets m1 at ~70 ms
- * (`h_wait_ms ≈ 50 ms`, `m_during_h == 0`), and M runs afterwards.
+ * worker_task (prio 4, highest) blocks on queue_receive(&evt_q, &evt, 300)
+ * and dispatches on evt.type. Because producers send with ms == 0 (the same
+ * pattern an ISR at KERNEL_IRQ_PRIORITY uses), they never block on a full
+ * queue and `dropped` counts any overflow.
  */
 
-#define PERIOD_MS     500u
-#define LOOPS_PER_MS  4000u
-#define SYSCLK_HZ     16000000u
-#define STACK_WORDS   128u
+#define SYSCLK_HZ    16000000u
+#define STACK_WORDS  128u
+#define EVT_Q_LEN    8u
 
-static uint32_t stack_l2[STACK_WORDS] __attribute__((aligned(32)));
-static uint32_t stack_l1[STACK_WORDS] __attribute__((aligned(32)));
-static uint32_t stack_m[STACK_WORDS]  __attribute__((aligned(32)));
-static uint32_t stack_h[STACK_WORDS]  __attribute__((aligned(32)));
+typedef enum {
+    EVT_SENSOR,
+    EVT_BUTTON,
+    EVT_HEARTBEAT
+} evt_type_t;
 
-static mutex_t m1, m2;
-static kernel_task_t *task_l2, *task_l1, *task_m, *task_h;
+typedef struct {
+    evt_type_t type;
+    uint32_t   arg;
+} app_event_t;
 
-static volatile uint32_t l2_runs, l1_runs, m_runs, h_runs;
-static volatile uint32_t h_waiting;
-static volatile uint32_t m_during_h;
-static volatile uint32_t h_wait_ms, h_wait_max;
-static volatile uint32_t free_l2, free_l1, free_m, free_h;
-static volatile uint32_t cpu_load_pm, switch_hook_cyc, idle_snap;
+static uint32_t stack_worker[STACK_WORDS] __attribute__((aligned(32)));
+static uint32_t stack_sensor[STACK_WORDS] __attribute__((aligned(32)));
+static uint32_t stack_btn[STACK_WORDS]    __attribute__((aligned(32)));
+static uint32_t stack_timer[STACK_WORDS]  __attribute__((aligned(32)));
+
+static queue_t evt_q;
+static app_event_t evt_buf[EVT_Q_LEN];
+
+static volatile uint32_t sensor_rx, btn_rx, hb_rx, rx_timeouts, dropped;
+static volatile uint32_t last_sensor, last_btn, last_hb_tick;
 
 static void led_init(void)
 {
@@ -51,15 +53,6 @@ static void led_init(void)
     GPIOA->PUPDR &= ~GPIO_PUPDR_PUPD5;
 }
 
-static void busy_ms(uint32_t ms)
-{
-    uint32_t n = ms * LOOPS_PER_MS;
-
-    while (n-- != 0u) {
-        __asm volatile ("nop");
-    }
-}
-
 static void delay_until(uint32_t target)
 {
     int32_t rem = (int32_t)(target - kernel_ticks());
@@ -69,96 +62,86 @@ static void delay_until(uint32_t target)
     }
 }
 
-static void entry_l2(void)
+static void send_event(evt_type_t type, uint32_t arg)
 {
-    uint32_t next = 0u;
+    app_event_t evt = { .type = type, .arg = arg };
 
-    for (;;) {
-        (void)mutex_lock(&m2, KERNEL_WAIT_FOREVER);
-        busy_ms(60u);
-        mutex_unlock(&m2);
-        l2_runs = l2_runs + 1u;
-
-        next = next + PERIOD_MS;
-        delay_until(next);
+    if (queue_send(&evt_q, &evt, 0u) != QUEUE_OK) {
+        dropped = dropped + 1u;
     }
 }
 
-static void entry_l1(void)
+static void entry_sensor(void)
 {
-    uint32_t next = 10u;
+    uint32_t next = 50u;
+    uint32_t sample = 0u;
 
     for (;;) {
         delay_until(next);
-        (void)mutex_lock(&m1, KERNEL_WAIT_FOREVER);
-        (void)mutex_lock(&m2, KERNEL_WAIT_FOREVER);
-        busy_ms(10u);
-        mutex_unlock(&m2);
-        mutex_unlock(&m1);
-        l1_runs = l1_runs + 1u;
-
-        next = next + PERIOD_MS;
+        sample = sample + 1u;
+        send_event(EVT_SENSOR, sample);
+        next = next + 50u;
     }
 }
 
-static void entry_m(void)
+static void entry_btn(void)
 {
-    uint32_t next = 30u;
+    uint32_t next = 170u;
+    uint32_t presses = 0u;
 
     for (;;) {
         delay_until(next);
-        if (h_waiting != 0u) {
-            m_during_h = m_during_h + 1u;
+        presses = presses + 1u;
+        send_event(EVT_BUTTON, presses);
+        next = next + 170u;
+    }
+}
+
+static void entry_timer(void)
+{
+    uint32_t next = 250u;
+
+    for (;;) {
+        delay_until(next);
+        send_event(EVT_HEARTBEAT, kernel_ticks());
+        next = next + 250u;
+    }
+}
+
+static void entry_worker(void)
+{
+    app_event_t evt;
+
+    for (;;) {
+        if (queue_receive(&evt_q, &evt, 300u) == QUEUE_TIMEOUT) {
+            rx_timeouts = rx_timeouts + 1u;
+            continue;
         }
-        busy_ms(200u);
-        m_runs = m_runs + 1u;
-
-        next = next + PERIOD_MS;
-    }
-}
-
-static void entry_h(void)
-{
-    uint32_t next = 20u;
-
-    for (;;) {
-        delay_until(next);
-
-        uint32_t t0 = kernel_ticks();
-        h_waiting = 1u;
-        (void)mutex_lock(&m1, KERNEL_WAIT_FOREVER);
-        h_waiting = 0u;
-
-        uint32_t wait = kernel_ticks() - t0;
-        h_wait_ms = wait;
-        if (wait > h_wait_max) {
-            h_wait_max = wait;
+        switch (evt.type) {
+        case EVT_SENSOR:
+            last_sensor = evt.arg;
+            sensor_rx = sensor_rx + 1u;
+            break;
+        case EVT_BUTTON:
+            last_btn = evt.arg;
+            btn_rx = btn_rx + 1u;
+            GPIOA->ODR ^= GPIO_ODR_OD5;
+            break;
+        case EVT_HEARTBEAT:
+            last_hb_tick = evt.arg;
+            hb_rx = hb_rx + 1u;
+            break;
         }
-
-        mutex_unlock(&m1);
-        GPIOA->ODR ^= GPIO_ODR_OD5;
-        h_runs = h_runs + 1u;
-
-        free_l2 = kernel_stack_free(task_l2);
-        free_l1 = kernel_stack_free(task_l1);
-        free_m  = kernel_stack_free(task_m);
-        free_h  = kernel_stack_free(task_h);
-        cpu_load_pm = kernel_cpu_load_permille();
-        switch_hook_cyc  = kernel_switch_hook_cycles();
-        idle_snap   = kernel_idle_count();
-
-        next = next + PERIOD_MS;
     }
 }
 
 int main(void)
 {
     led_init();
-    mutex_init(&m1);
-    mutex_init(&m2);
-    task_l2 = kernel_task_create("L2", entry_l2, 1u, stack_l2, STACK_WORDS);
-    task_l1 = kernel_task_create("L1", entry_l1, 2u, stack_l1, STACK_WORDS);
-    task_m  = kernel_task_create("M",  entry_m,  3u, stack_m,  STACK_WORDS);
-    task_h  = kernel_task_create("H",  entry_h,  4u, stack_h,  STACK_WORDS);
+    queue_init(&evt_q, evt_buf, sizeof(app_event_t), EVT_Q_LEN);
+    kernel_task_create("worker", entry_worker, 4u, stack_worker, STACK_WORDS);
+    kernel_task_create("btn",    entry_btn,    3u, stack_btn,    STACK_WORDS);
+    kernel_task_create("sensor", entry_sensor, 2u, stack_sensor, STACK_WORDS);
+    kernel_task_create("timer",  entry_timer,  1u, stack_timer,  STACK_WORDS);
     kernel_start(SYSCLK_HZ);            /* does not return */
 }
