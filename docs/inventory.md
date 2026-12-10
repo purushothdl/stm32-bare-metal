@@ -29,6 +29,10 @@ before wiring, and read the part's datasheet (save it in `~/Books/Hardware-and-S
 | Relay module | 1 input | | GPIO switching (mind the supply) |
 | Flame sensor, water sensor, KY-038 sound sensor | analogue and digital outputs | | ADC practice, ADC + DMA |
 | 4x4 keypad | 8 matrix lines | | GPIO matrix scan with a timer interrupt |
+| OLED 0.96 inch (bought 2026-12-05, 175 Rs) | 4 pins, I2C (as sold) | SSD1306, 128x64, address 0x3C (guess: confirm the listing and the chip marking; an SH1106 needs a different driver) | I2C bring-up, a frame buffer, text on a screen. Enough until a TFT is wanted |
+| BMP280 sensor module (bought 2026-12-05) | I2C, maybe also SPI (check the pins) | BMP280 (chip ID register 0xD0 reads 0x58) or a BME280 sold under that name (0x60); address 0x76 or 0x77 | a real data source for the kernel queue (step 8b); I2C or SPI practice |
+| Bidirectional level shifter (bought 2026-12-05) | 4 channels, LV and HV sides | probably BSS138 MOSFET type (guess) | safe contact with 5 V parts; LV side to the Nucleo's 3.3 V |
+| Push switches x5 (bought 2026-12-05) | 2 contacts each | tactile | more inputs for EXTI and semaphore tests (the Nucleo has one user button) |
 
 ## Working (verified on the board)
 
