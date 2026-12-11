@@ -123,6 +123,37 @@ static void cmd_knock(char *args[])
     print_around(knock);
 }
 
+/* About 8 s of printing. Talk keeps the CPU busy all that time, waiting for room
+   in the UART's buffer, so Record and Detect must interrupt it to keep up. */
+static void cmd_dump(char *args[])
+{
+    uint32_t knock = recorder_knock_number();
+    uint32_t printed = 0u;
+    (void)args;
+
+    if (knock == 0u || !recorder_saved()) {
+        uart_puts("no saved knock to print\r\n");
+        return;
+    }
+
+    uart_puts("reading,ax_mg,ay_mg,az_mg,gx_dps,gy_dps,gz_dps\r\n");
+    for (uint32_t n = knock - RECORDER_BEFORE; n < knock + RECORDER_AFTER; n++) {
+        const reading_t *r = recorder_reading(n);
+        imu_values_t values;
+
+        if (r != NULL) {
+            imu_decode(r->bytes, SAMPLER_RANGE, &values);
+            print_dec32(uart_putc, n);
+            imu_print_csv(&values);
+            uart_puts("\r\n");
+            printed++;
+        }
+    }
+    cli_print_num("end: ", printed);
+    cli_print_num(" readings, knock at ", knock);
+    uart_puts("\r\n");
+}
+
 static void cmd_arm(char *args[])
 {
     (void)args;
@@ -133,6 +164,7 @@ static void cmd_arm(char *args[])
 static const cli_cmd_t g_commands[] = {
     { "status", 0u, "status", cmd_status },
     { "knock",  0u, "knock",  cmd_knock },
+    { "dump",   0u, "dump",   cmd_dump },
     { "arm",    0u, "arm",    cmd_arm },
 };
 

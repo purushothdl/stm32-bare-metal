@@ -21,6 +21,7 @@ void imu_decode(const uint8_t *b, mpu6500_range_t range, imu_values_t *v);
 
 void imu_print_long(const imu_values_t *v);     /* one line per axis, counts and units */
 void imu_print_short(const imu_values_t *v);    /* one line, units only */
+void imu_print_csv(const imu_values_t *v);      /* ,ax,ay,az,gx,gy,gz: units, no new line */
 
 /* A value given in tenths, e.g. -57 prints as -5.7. */
 void imu_print_tenths(int32_t v);

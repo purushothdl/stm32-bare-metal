@@ -9,6 +9,7 @@
  *   status         uptime, readings received and missed, the biggest jump since
  *                  the last status, the latest reading
  *   knock          whether a knock has been saved, and the readings around it
+ *   dump           print the saved recording, oldest first, as CSV
  *   arm            forget the knock and wait for the next one
  */
 

@@ -99,3 +99,15 @@ void imu_print_short(const imu_values_t *v)
     print_xyz(v->gyro_tenths, imu_print_tenths);
     uart_puts("\r\n");
 }
+
+void imu_print_csv(const imu_values_t *v)
+{
+    for (uint32_t i = 0u; i < 3u; i++) {
+        uart_putc(',');
+        print_signed(v->accel_mg[i]);
+    }
+    for (uint32_t i = 0u; i < 3u; i++) {
+        uart_putc(',');
+        imu_print_tenths(v->gyro_tenths[i]);
+    }
+}
