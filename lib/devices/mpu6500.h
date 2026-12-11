@@ -9,6 +9,8 @@
  * (product spec 6.5 p.34). SCLK max 1 MHz (Table 7 p.16), so use BR 6 or 7.
  * Register numbers are from the register map (RM-MPU-6500A-00).
  */
+#define MPU6500_REG_GYRO_CONFIG         0x1Bu   /* 27 */
+#define MPU6500_REG_ACCEL_CONFIG        0x1Cu   /* 28 */
 #define MPU6500_REG_ACCEL_XOUT_H        0x3Bu   /* 59, first of the data registers */
 #define MPU6500_REG_SIGNAL_PATH_RESET   0x68u   /* 104 */
 #define MPU6500_REG_USER_CTRL           0x6Au   /* 106 */
@@ -30,7 +32,17 @@ void mpu6500_write(uint8_t reg, uint8_t value);
 void mpu6500_read_burst(uint8_t reg, uint8_t *buf, uint32_t len);
 
 /* Reset sequence for SPI (register map p.42), then SPI-only mode (p.40).
-   Takes about 200 ms. */
+   Takes about 200 ms. Uses delay.h. */
 void mpu6500_reset(void);
+
+/* How much motion fits in a reading. Wider holds more, in coarser steps. */
+typedef enum {
+    MPU6500_RANGE_NARROW,               /* +-2 g and +-250 deg/s, what a reset leaves */
+    MPU6500_RANGE_WIDE                  /* +-16 g and +-2000 deg/s */
+} mpu6500_range_t;
+
+/* Returns 0 if the sensor did not take it. A reset goes back to narrow. Uses
+   delay.h. */
+int mpu6500_set_range(mpu6500_range_t range);
 
 #endif

@@ -23,6 +23,19 @@ void talk_init(baton_task_t *record, baton_task_t *detect)
 
 /* ---------- commands ---------- */
 
+/* In status and not only at start-up, when nobody may be watching. */
+static void print_setup_problem(void)
+{
+    const sampler_setup_t *setup = sampler_setup();
+
+    if (setup->whoami != MPU6500_WHO_AM_I_VALUE || !setup->range_set) {
+        uart_puts("SENSOR SET-UP FAILED, the readings are wrong:\r\n");
+        cli_print_reg("  who_am_i ", setup->whoami);
+        cli_print_num("  range set ", (uint32_t)setup->range_set);
+        uart_puts("\r\n");
+    }
+}
+
 static void cmd_status(char *args[])
 {
     recorder_counts_t c;
@@ -34,8 +47,9 @@ static void cmd_status(char *args[])
     recorder_counts(&c);                    /* first, so that beats is not behind it */
     sampler_counts(&s);
     recorder_latest(&r);
-    imu_decode(r.bytes, &values);
+    imu_decode(r.bytes, SAMPLER_RANGE, &values);
 
+    print_setup_problem();
     cli_print_num("up ", baton_ticks() / BATON_TICK_HZ);
     cli_print_num(" s   CPU load ", baton_cpu_load_permille());
     cli_print_num(" / 1000   stack free: record ", baton_stack_free(g_record));
@@ -75,7 +89,7 @@ static void print_around(uint32_t knock)
         imu_values_t values;
 
         if (r != NULL) {
-            imu_decode(r->bytes, &values);
+            imu_decode(r->bytes, SAMPLER_RANGE, &values);
             print_dec32(uart_putc, n);
             uart_puts(n == knock ? " * " : "   ");
             imu_print_short(&values);
@@ -129,6 +143,7 @@ static const cli_cmd_t g_commands[] = {
    BATON_IRQ_PRIORITY, so it may not call Baton. */
 void talk_task(void)
 {
+    print_setup_problem();
     cli_start(g_commands, sizeof g_commands / sizeof g_commands[0]);
 
     for (;;) {

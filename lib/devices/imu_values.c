@@ -2,11 +2,12 @@
 #include "imu_values.h"
 #include "uart.h"
 
-/* Counts per unit at the ranges the sensor has after a reset, +-2 g and
-   +-250 deg/s (product spec p.9-10). The units printed are wrong if `write` has
-   changed a range. */
-#define ACCEL_PER_G     16384
-#define GYRO_PER_DPS    131
+/* Counts per unit in each range (product spec p.9-10). The gyro's are per
+   10 deg/s, because the wide range has 16.4 per deg/s. */
+#define ACCEL_PER_G_NARROW      16384
+#define ACCEL_PER_G_WIDE        2048
+#define GYRO_PER_10DPS_NARROW   1310
+#define GYRO_PER_10DPS_WIDE     164
 
 /* ---------- decoding: the only place that knows the bytes and the scales ---------- */
 
@@ -17,13 +18,17 @@ static int32_t join(const uint8_t *p)
 }
 
 /* accel at 0, temperature at 6 (skipped), gyro at 8 */
-void imu_decode(const uint8_t *b, imu_values_t *v)
+void imu_decode(const uint8_t *b, mpu6500_range_t range, imu_values_t *v)
 {
+    int wide = (range == MPU6500_RANGE_WIDE);
+    int32_t accel_per_g = wide ? ACCEL_PER_G_WIDE : ACCEL_PER_G_NARROW;
+    int32_t gyro_per_10dps = wide ? GYRO_PER_10DPS_WIDE : GYRO_PER_10DPS_NARROW;
+
     for (uint32_t i = 0u; i < 3u; i++) {
         v->accel_raw[i] = join(&b[2u * i]);
         v->gyro_raw[i] = join(&b[8u + 2u * i]);
-        v->accel_mg[i] = v->accel_raw[i] * 1000 / ACCEL_PER_G;
-        v->gyro_tenths[i] = v->gyro_raw[i] * 10 / GYRO_PER_DPS;
+        v->accel_mg[i] = v->accel_raw[i] * 1000 / accel_per_g;
+        v->gyro_tenths[i] = v->gyro_raw[i] * 100 / gyro_per_10dps;
     }
 }
 

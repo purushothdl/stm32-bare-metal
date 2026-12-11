@@ -84,7 +84,7 @@ static void cmd_sample(char *args[])
     (void)args;
 
     mpu6500_read_burst(MPU6500_REG_ACCEL_XOUT_H, buf, MPU6500_SAMPLE_LEN);
-    imu_decode(buf, &values);
+    imu_decode(buf, MPU6500_RANGE_NARROW, &values);
 
     print_bytes(uart_putc, buf, MPU6500_SAMPLE_LEN, MPU6500_SAMPLE_LEN);
     imu_print_long(&values);
@@ -99,7 +99,7 @@ static void cmd_watch(char *args[])
     uart_puts("any key stops\r\n");
     while (uart_rx_empty()) {
         mpu6500_read_burst(MPU6500_REG_ACCEL_XOUT_H, buf, MPU6500_SAMPLE_LEN);
-        imu_decode(buf, &values);
+        imu_decode(buf, MPU6500_RANGE_NARROW, &values);
         imu_print_short(&values);
         delay_ms(WATCH_PAUSE_MS);
     }
@@ -116,7 +116,7 @@ static void cmd_dma(char *args[])
         uart_puts("DMA read failed (error flag or timeout)\r\n");
         return;
     }
-    imu_decode(mpu6500_dma_data(), &values);
+    imu_decode(mpu6500_dma_data(), MPU6500_RANGE_NARROW, &values);
 
     print_bytes(uart_putc, mpu6500_dma_data(), MPU6500_SAMPLE_LEN, MPU6500_SAMPLE_LEN);
     imu_print_long(&values);
@@ -194,7 +194,7 @@ static void cmd_stream(char *args[])
         imu_stream_latest(&s);
         if (s.number - printed >= every) {
             printed = s.number;
-            imu_decode(s.bytes, &values);
+            imu_decode(s.bytes, MPU6500_RANGE_NARROW, &values);
             cli_print_num("#", s.number);
             uart_puts("  ");
             imu_print_short(&values);

@@ -66,7 +66,9 @@ void DMA2_Stream0_IRQHandler(void)
 
 /* ---------- starting ---------- */
 
-int sampler_init(void)
+static sampler_setup_t g_setup;             /* written once, before Baton starts */
+
+void sampler_init(void)
 {
     spi_init(SPI_BR, SPI_MODE);
     mpu6500_dma_init();
@@ -74,7 +76,8 @@ int sampler_init(void)
 
     delay_ms(POWER_UP_MS);                  /* allowed here: Baton has not started */
     mpu6500_reset();
-    return mpu6500_read(MPU6500_REG_WHO_AM_I) == MPU6500_WHO_AM_I_VALUE;
+    g_setup.whoami = mpu6500_read(MPU6500_REG_WHO_AM_I);
+    g_setup.range_set = mpu6500_set_range(SAMPLER_RANGE);
 }
 
 void sampler_start(void)
@@ -109,4 +112,9 @@ void sampler_counts(sampler_counts_t *c)
     c->failed = g_failed;
     c->lost = g_lost;
     c->beats = g_beats;
+}
+
+const sampler_setup_t *sampler_setup(void)
+{
+    return &g_setup;
 }

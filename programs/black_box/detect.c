@@ -46,7 +46,7 @@ void detect_task(void)
         imu_values_t now;
 
         (void)baton_queue_receive(&g_detect_tray, &r, BATON_WAIT_FOREVER);
-        imu_decode(r.bytes, &now);
+        imu_decode(r.bytes, SAMPLER_RANGE, &now);
 
         /* Only neighbours are compared: over a gap (the first reading, or a
            sensor that was unplugged) any change could be slow movement. */

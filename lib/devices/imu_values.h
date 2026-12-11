@@ -2,6 +2,7 @@
 #define IMU_VALUES_H
 
 #include <stdint.h>
+#include "mpu6500.h"
 
 /*
  * The 14 sample bytes (registers 59-72) turned into numbers, and printing them.
@@ -14,8 +15,9 @@ typedef struct {
     int32_t gyro_tenths[3];                 /* tenths of a deg/s: -57 is -5.7 */
 } imu_values_t;
 
-/* b holds MPU6500_SAMPLE_LEN bytes. */
-void imu_decode(const uint8_t *b, imu_values_t *v);
+/* b holds MPU6500_SAMPLE_LEN bytes. range is the one the sensor was set to when
+   it measured them: the bytes do not say. */
+void imu_decode(const uint8_t *b, mpu6500_range_t range, imu_values_t *v);
 
 void imu_print_long(const imu_values_t *v);     /* one line per axis, counts and units */
 void imu_print_short(const imu_values_t *v);    /* one line, units only */

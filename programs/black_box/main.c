@@ -31,9 +31,7 @@ int main(void)
 {
     clock_init();
     uart_init();
-    if (!sampler_init()) {
-        uart_puts("\r\nthe sensor does not answer: check the wiring\r\n");
-    }
+    sampler_init();
     detect_init();
 
     baton_task_t *record = baton_task_create("record", recorder_task, RECORD_PRIORITY,
