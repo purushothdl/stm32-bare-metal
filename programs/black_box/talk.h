@@ -11,6 +11,7 @@
  *                  latest reading
  *   knock          whether a knock has been saved, and the readings around it
  *   dump           print the saved recording, oldest first, as CSV
+ *   flood <n>      a test: n characters typed at full speed (flood.c)
  *   arm            forget the knock and wait for the next one
  */
 

@@ -2,6 +2,7 @@
 #include "baton.h"
 #include "cli.h"
 #include "detect.h"
+#include "flood.h"
 #include "fmt.h"
 #include "imu_values.h"
 #include "recorder.h"
@@ -54,6 +55,8 @@ static void cmd_status(char *args[])
     cli_print_num("   paused ", s.paused);
     cli_print_num("\r\nbiggest jump ", detect_take_biggest());
     cli_print_num(" mg since the last status   (dropped ", detect_dropped());
+    cli_print_num(")\r\ntyped characters dropped ", uart_rx_dropped());
+    cli_print_num("   (overruns ", uart_rx_overruns());
     uart_puts(")\r\n");
     imu_print_short(&values);
 }
@@ -144,6 +147,19 @@ static void cmd_dump(char *args[])
     uart_puts("\r\n");
 }
 
+static void cmd_flood(char *args[])
+{
+    uint32_t count;
+
+    if (!parse_u32(args[0], &count) || count == 0u) {
+        uart_puts("usage: flood <characters>\r\n");
+        return;
+    }
+    if (!flood_start(count)) {
+        uart_puts("a flood is already running\r\n");
+    }
+}
+
 static void cmd_arm(char *args[])
 {
     (void)args;
@@ -155,6 +171,7 @@ static const cli_cmd_t g_commands[] = {
     { "status", 0u, "status", cmd_status },
     { "knock",  0u, "knock",  cmd_knock },
     { "dump",   0u, "dump",   cmd_dump },
+    { "flood",  1u, "flood <n>", cmd_flood },
     { "arm",    0u, "arm",    cmd_arm },
 };
 

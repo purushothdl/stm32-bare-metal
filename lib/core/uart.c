@@ -38,7 +38,7 @@ void uart_init(void)
        there is something to send. */
     USART2->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_RXNEIE | USART_CR1_UE;
 
-    NVIC_SetPriority(USART2_IRQn, 1u);
+    NVIC_SetPriority(USART2_IRQn, UART_IRQ_PRIORITY);
     NVIC_EnableIRQ(USART2_IRQn);
 }
 
@@ -64,6 +64,21 @@ int uart_rx_empty(void)
 uint8_t uart_rx_pop(void)
 {
     return ring_pop(&g_rx);
+}
+
+uint32_t uart_rx_dropped(void)
+{
+    return g_rx.drops;
+}
+
+uint32_t uart_rx_overruns(void)
+{
+    return g_overruns;
+}
+
+void uart_rx_inject(uint8_t byte)
+{
+    (void)ring_push(&g_rx, byte);           /* counts a drop if full, like a real byte */
 }
 
 void fault_putc(char c)

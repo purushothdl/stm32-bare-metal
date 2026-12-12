@@ -15,6 +15,8 @@
  * enabled only while bytes are queued, so an idle UART does not interrupt the
  * CPU.
  */
+#define UART_IRQ_PRIORITY 1u
+
 void uart_init(void);
 
 /* Queued output: blocks only while the TX ring is full. */
@@ -24,6 +26,15 @@ void uart_puts(const char *s);
 /* Received bytes: pop only when !uart_rx_empty(). */
 int uart_rx_empty(void);
 uint8_t uart_rx_pop(void);
+
+/* Received bytes thrown away: the ring was full (the reader was too slow), or
+   the hardware got a new byte before the interrupt took the last (overrun). */
+uint32_t uart_rx_dropped(void);
+uint32_t uart_rx_overruns(void);
+
+/* For a test: a byte as if it had arrived. Only from a handler at
+   UART_IRQ_PRIORITY, which cannot run during USART2's own. */
+void uart_rx_inject(uint8_t byte);
 
 /* Polled output for the fault handler, where interrupts cannot be trusted.
    fault_flush() waits until the last frame has left the pin. */
