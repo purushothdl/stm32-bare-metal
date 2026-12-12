@@ -34,6 +34,7 @@ void mpu6500_read_burst(uint8_t reg, uint8_t *buf, uint32_t len);
 /* Reset sequence for SPI (register map p.42), then SPI-only mode (p.40).
    Takes about 200 ms. Uses delay.h. */
 void mpu6500_reset(void);
+void mpu6500_spi_only(void);            /* the last step alone */
 
 /* How much motion fits in a reading. Wider holds more, in coarser steps. */
 typedef enum {
@@ -41,8 +42,8 @@ typedef enum {
     MPU6500_RANGE_WIDE                  /* +-16 g and +-2000 deg/s */
 } mpu6500_range_t;
 
-/* Returns 0 if the sensor did not take it. A reset goes back to narrow. Uses
-   delay.h. */
+/* Returns 0 if the sensor did not take it. A reset goes back to narrow. */
 int mpu6500_set_range(mpu6500_range_t range);
+int mpu6500_has_range(mpu6500_range_t range);
 
 #endif

@@ -23,19 +23,6 @@ void talk_init(baton_task_t *record, baton_task_t *detect)
 
 /* ---------- commands ---------- */
 
-/* In status and not only at start-up, when nobody may be watching. */
-static void print_setup_problem(void)
-{
-    const sampler_setup_t *setup = sampler_setup();
-
-    if (setup->whoami != MPU6500_WHO_AM_I_VALUE || !setup->range_set) {
-        uart_puts("SENSOR SET-UP FAILED, the readings are wrong:\r\n");
-        cli_print_reg("  who_am_i ", setup->whoami);
-        cli_print_num("  range set ", (uint32_t)setup->range_set);
-        uart_puts("\r\n");
-    }
-}
-
 static void cmd_status(char *args[])
 {
     recorder_counts_t c;
@@ -49,7 +36,6 @@ static void cmd_status(char *args[])
     recorder_latest(&r);
     imu_decode(r.bytes, SAMPLER_RANGE, &values);
 
-    print_setup_problem();
     cli_print_num("up ", baton_ticks() / BATON_TICK_HZ);
     cli_print_num(" s   CPU load ", baton_cpu_load_permille());
     cli_print_num(" / 1000   stack free: record ", baton_stack_free(g_record));
@@ -58,11 +44,15 @@ static void cmd_status(char *args[])
     cli_print_num(" words\r\nbeats ", s.beats);
     cli_print_num("   received ", c.received);
     cli_print_num("   missing ", c.missing);
-    cli_print_num("   dead ", c.dead);
     cli_print_num("   (skipped ", s.skipped);
     cli_print_num(", failed ", s.failed);
     cli_print_num(", lost ", s.lost);
-    cli_print_num(")\r\nbiggest jump ", detect_take_biggest());
+    uart_puts(")\r\nsensor ");
+    uart_puts(c.sensor_ok ? "OK" : "GONE");
+    cli_print_num("   set up ", c.set_ups);
+    cli_print_num("   dead ", c.dead);
+    cli_print_num("   paused ", s.paused);
+    cli_print_num("\r\nbiggest jump ", detect_take_biggest());
     cli_print_num(" mg since the last status   (dropped ", detect_dropped());
     uart_puts(")\r\n");
     imu_print_short(&values);
@@ -175,7 +165,6 @@ static const cli_cmd_t g_commands[] = {
    BATON_IRQ_PRIORITY, so it may not call Baton. */
 void talk_task(void)
 {
-    print_setup_problem();
     cli_start(g_commands, sizeof g_commands / sizeof g_commands[0]);
 
     for (;;) {

@@ -7,6 +7,8 @@
 static volatile uint32_t g_received;
 static volatile uint32_t g_missing;
 static volatile uint32_t g_dead;
+static volatile int g_sensor_ok;            /* 0 until the first check */
+static volatile uint32_t g_set_ups;
 static reading_t g_latest;
 
 /* The recording: a loop, reading n is in slot n % RECORDER_LENGTH. Record writes
@@ -35,6 +37,22 @@ static int is_dead(const reading_t *r)
     return 1;
 }
 
+/* The sensor is answering after silence. The reading that showed it cannot be
+   trusted: if the power was lost, it is in the wrong range. */
+static void sensor_returned(uint32_t number)
+{
+    sampler_sensor_t sensor = sampler_check();
+
+    if (sensor == SAMPLER_GONE) {
+        return;                             /* try again at the next live reading */
+    }
+    if (sensor == SAMPLER_SET_UP) {
+        g_set_ups++;
+        g_armed_at = number + 1u;           /* it needs a good second before a knock again */
+    }
+    g_sensor_ok = 1;
+}
+
 void recorder_task(void)
 {
     uint32_t last = 0u;
@@ -45,14 +63,21 @@ void recorder_task(void)
     for (;;) {
         sampler_receive(&r);
 
-        g_missing += r.number - last - 1u;  /* 0 when the numbers follow on */
+        if (last != 0u) {
+            g_missing += r.number - last - 1u;  /* 0 when the numbers follow on */
+        }
         last = r.number;
         g_received++;
 
-        int dead = is_dead(&r);
+        int usable = g_sensor_ok;           /* may Detect trust it? */
 
-        if (dead) {
+        if (is_dead(&r)) {
             g_dead++;
+            g_sensor_ok = 0;
+            usable = 0;
+        } else if (!g_sensor_ok) {
+            sensor_returned(r.number);
+            last = 0u;                      /* the pause's gap is not a miss */
         }
 
         uint32_t m = baton_enter_critical();
@@ -63,7 +88,7 @@ void recorder_task(void)
         if (g_knock == 0u || r.number < g_knock + RECORDER_AFTER) {
             g_recording[r.number % RECORDER_LENGTH] = r;
         }
-        if (!dead) {                        /* an unplugged sensor is not a knock */
+        if (usable) {                       /* an unplugged sensor is not a knock */
             detect_offer(&r);
         }
     }
@@ -76,6 +101,8 @@ void recorder_counts(recorder_counts_t *c)
     c->received = g_received;
     c->missing = g_missing;
     c->dead = g_dead;
+    c->sensor_ok = g_sensor_ok;
+    c->set_ups = g_set_ups;
     baton_exit_critical(m);
 }
 

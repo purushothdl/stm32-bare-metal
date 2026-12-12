@@ -20,6 +20,8 @@ typedef struct {
     uint32_t received;                      /* readings that reached the task */
     uint32_t missing;                       /* gaps in their numbers */
     uint32_t dead;                          /* received, but with no sensor behind them */
+    int sensor_ok;                          /* 0 while it is gone */
+    uint32_t set_ups;                       /* times it was given its range: 1 is normal */
 } recorder_counts_t;
 
 /* The task. Starts the sampler, then never stops. */

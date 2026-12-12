@@ -26,6 +26,9 @@ static volatile uint32_t g_beats;
 static volatile uint32_t g_skipped;
 static volatile uint32_t g_failed;
 static volatile uint32_t g_lost;
+static volatile int g_paused;               /* sampler_check() has the SPI bus */
+static volatile uint32_t g_paused_beats;
+static volatile uint32_t g_thrown_away;     /* written by sampler_check() */
 static uint32_t g_reading_number;           /* the beat that started the running read */
 
 /* ---------- handlers ---------- */
@@ -35,6 +38,10 @@ void TIM3_IRQHandler(void)
     TIM3->SR = ~TIM_SR_UIF;                 /* write 0 clears; the 1s change nothing */
     g_beats++;
 
+    if (g_paused) {
+        g_paused_beats++;
+        return;
+    }
     if (g_busy) {
         g_skipped++;                        /* starting now would cut the running read off */
         return;
@@ -66,8 +73,6 @@ void DMA2_Stream0_IRQHandler(void)
 
 /* ---------- starting ---------- */
 
-static sampler_setup_t g_setup;             /* written once, before Baton starts */
-
 void sampler_init(void)
 {
     spi_init(SPI_BR, SPI_MODE);
@@ -76,8 +81,6 @@ void sampler_init(void)
 
     delay_ms(POWER_UP_MS);                  /* allowed here: Baton has not started */
     mpu6500_reset();
-    g_setup.whoami = mpu6500_read(MPU6500_REG_WHO_AM_I);
-    g_setup.range_set = mpu6500_set_range(SAMPLER_RANGE);
 }
 
 void sampler_start(void)
@@ -106,15 +109,42 @@ void sampler_receive(reading_t *r)
     (void)baton_queue_receive(&g_tray, r, BATON_WAIT_FOREVER);
 }
 
+static sampler_sensor_t check_sensor(void)
+{
+    if (mpu6500_read(MPU6500_REG_WHO_AM_I) != MPU6500_WHO_AM_I_VALUE) {
+        return SAMPLER_GONE;
+    }
+    if (mpu6500_has_range(SAMPLER_RANGE)) {
+        return SAMPLER_UNCHANGED;
+    }
+    mpu6500_spi_only();
+    return mpu6500_set_range(SAMPLER_RANGE) ? SAMPLER_SET_UP : SAMPLER_GONE;
+}
+
+sampler_sensor_t sampler_check(void)
+{
+    sampler_sensor_t sensor;
+    reading_t r;
+
+    g_paused = 1;                           /* TIM3 starts no more reads... */
+    while (g_busy) {
+        baton_delay(1u);                    /* ...and the last one has ended */
+    }
+    sensor = check_sensor();
+
+    /* Readings from before the check may be in the wrong range. */
+    while (baton_queue_receive(&g_tray, &r, 0u) == BATON_OK) {
+        g_thrown_away++;
+    }
+    g_paused = 0;
+    return sensor;
+}
+
 void sampler_counts(sampler_counts_t *c)
 {
     c->skipped = g_skipped;
     c->failed = g_failed;
     c->lost = g_lost;
+    c->paused = g_paused_beats + g_thrown_away;
     c->beats = g_beats;
-}
-
-const sampler_setup_t *sampler_setup(void)
-{
-    return &g_setup;
 }
