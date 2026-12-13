@@ -3,6 +3,7 @@
 #include "detect.h"
 #include "imu_values.h"
 #include "recorder.h"
+#include "stuck.h"
 
 #define TRAY_LENGTH     16u                 /* so Detect may be about 16 ms late */
 
@@ -46,6 +47,7 @@ void detect_task(void)
         imu_values_t now;
 
         (void)baton_queue_receive(&g_detect_tray, &r, BATON_WAIT_FOREVER);
+        stuck_here(STUCK_DETECT);
         imu_decode(r.bytes, SAMPLER_RANGE, &now);
 
         /* Only neighbours are compared: over a gap (the first reading, or a

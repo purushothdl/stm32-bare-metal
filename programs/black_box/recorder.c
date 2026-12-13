@@ -2,6 +2,7 @@
 #include "detect.h"
 #include "recorder.h"
 #include "sampler.h"
+#include "stuck.h"
 
 /* Written by the task. */
 static volatile uint32_t g_received;
@@ -62,6 +63,7 @@ void recorder_task(void)
 
     for (;;) {
         sampler_receive(&r);
+        stuck_here(STUCK_RECORD);
 
         if (last != 0u) {
             g_missing += r.number - last - 1u;  /* 0 when the numbers follow on */

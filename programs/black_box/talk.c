@@ -7,10 +7,12 @@
 #include "imu_values.h"
 #include "recorder.h"
 #include "sampler.h"
+#include "stuck.h"
 #include "talk.h"
 #include "uart.h"
 
 #define TALK_POLL_MS    10u                     /* how often it looks for typed characters */
+#define STUCK_MAX_S      60u                     /* longest test: keeps a typo from being forever */
 #define AROUND          2u                      /* readings shown on each side of a knock */
 
 static baton_task_t *g_record;
@@ -160,6 +162,26 @@ static void cmd_flood(char *args[])
     }
 }
 
+static void cmd_stuck(char *args[])
+{
+    uint32_t s;
+
+    if (!parse_u32(args[1], &s) || s == 0u || s > STUCK_MAX_S) {
+        uart_puts("usage: stuck record|detect|talk <1-60 seconds>\r\n");
+        return;
+    }
+    if (streq(args[0], "record")) {
+        stuck_ask(STUCK_RECORD, s * 1000u);
+    } else if (streq(args[0], "detect")) {
+        stuck_ask(STUCK_DETECT, s * 1000u);
+    } else if (streq(args[0], "talk")) {
+        stuck_spin(s * 1000u);              /* Talk is the one running this */
+        uart_puts("talk is back\r\n");
+    } else {
+        uart_puts("usage: stuck record|detect|talk <1-60 seconds>\r\n");
+    }
+}
+
 static void cmd_arm(char *args[])
 {
     (void)args;
@@ -172,6 +194,7 @@ static const cli_cmd_t g_commands[] = {
     { "knock",  0u, "knock",  cmd_knock },
     { "dump",   0u, "dump",   cmd_dump },
     { "flood",  1u, "flood <n>", cmd_flood },
+    { "stuck",  2u, "stuck <task> <s>", cmd_stuck },
     { "arm",    0u, "arm",    cmd_arm },
 };
 
