@@ -8,6 +8,7 @@
 #include "recorder.h"
 #include "sampler.h"
 #include "stuck.h"
+#include "watchdog.h"
 #include "talk.h"
 #include "uart.h"
 
@@ -40,7 +41,10 @@ static void cmd_status(char *args[])
     imu_decode(r.bytes, SAMPLER_RANGE, &values);
 
     cli_print_num("up ", baton_ticks() / BATON_TICK_HZ);
-    cli_print_num(" s   CPU load ", baton_cpu_load_permille());
+    uart_puts(" s (last reset: ");
+    uart_puts(watchdog_last_reset());
+    uart_puts(")");
+    cli_print_num("   CPU load ", baton_cpu_load_permille());
     cli_print_num(" / 1000   stack free: record ", baton_stack_free(g_record));
     cli_print_num(", detect ", baton_stack_free(g_detect));
     cli_print_num(", talk ", baton_stack_free(NULL));
@@ -142,6 +146,7 @@ static void cmd_dump(char *args[])
             imu_print_csv(&values);
             uart_puts("\r\n");
             printed++;
+            watchdog_kick();                /* the whole dump takes about 8 s */
         }
     }
     cli_print_num("end: ", printed);
@@ -211,6 +216,7 @@ void talk_task(void)
         while (!uart_rx_empty()) {
             cli_feed((char)uart_rx_pop());
         }
+        watchdog_kick();
         baton_delay(TALK_POLL_MS);
     }
 }

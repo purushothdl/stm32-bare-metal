@@ -5,12 +5,14 @@
 #include "sampler.h"
 #include "talk.h"
 #include "uart.h"
+#include "watchdog.h"
 
 /*
  * A motion black box on Baton: it records the MPU-6500 all the time and keeps
  * the second before and after a knock. The sensor is wired as in programs/imu.
  *
  *   sampler.c      hardware: reads the sensor every 1 ms into Record's tray
+ *   watchdog.c     resets the chip if Talk stops restarting it
  *
  * Tasks, most important first:
  *   recorder.c     saves each reading, and gives Detect a copy
@@ -40,5 +42,6 @@ int main(void)
                                              detect_stack, STACK_WORDS);
     talk_init(record, detect);
     baton_task_create("talk", talk_task, TALK_PRIORITY, talk_stack, STACK_WORDS);
+    watchdog_start();                           /* last: the slow setup above is not counted */
     baton_start(clock_sysclk_hz());             /* does not return */
 }
