@@ -114,11 +114,16 @@ static sampler_sensor_t check_sensor(void)
     if (mpu6500_read(MPU6500_REG_WHO_AM_I) != MPU6500_WHO_AM_I_VALUE) {
         return SAMPLER_GONE;
     }
-    if (mpu6500_has_range(SAMPLER_RANGE)) {
-        return SAMPLER_UNCHANGED;
-    }
-    mpu6500_spi_only();
+    /* Treated as a new sensor every time: after a flickering wire it has
+       come back reading a steady 6 g at rest, in the right range, and only a
+       full reset cleared that. */
+    mpu6500_reset_wait(baton_delay);
     return mpu6500_set_range(SAMPLER_RANGE) ? SAMPLER_SET_UP : SAMPLER_GONE;
+}
+
+void sampler_pause(int on)
+{
+    g_paused = on;
 }
 
 sampler_sensor_t sampler_check(void)

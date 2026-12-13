@@ -38,16 +38,19 @@ void sampler_init(void);
 void sampler_start(void);                   /* the timer, once Baton is running */
 void sampler_receive(reading_t *r);         /* sleeps until the tray has a reading */
 
-/* For Record, when the sensor answers again after being silent. If it lost power
-   it has forgotten its range, so this looks, and sets it again if need be.
-   Stops the readings for a few ms. */
+/* For Record, when the sensor answers again after being silent. Whatever
+   happened to it (power lost, a wire flickering), it gets a full reset and its
+   range again. Stops the readings for about 200 ms. */
 typedef enum {
     SAMPLER_GONE,                           /* no sensor there, or it did not take the range */
-    SAMPLER_UNCHANGED,                      /* it still had its range */
-    SAMPLER_SET_UP                          /* it had lost it, and has it again */
+    SAMPLER_SET_UP                          /* reset, and has its range */
 } sampler_sensor_t;
 
 sampler_sensor_t sampler_check(void);
+
+/* A test only (stuck timer): 1 stops starting reads, as if TIM3 had stopped,
+   so Record waits on an empty tray; 0 starts them again. */
+void sampler_pause(int on);
 
 /* For other tasks. */
 void sampler_counts(sampler_counts_t *c);

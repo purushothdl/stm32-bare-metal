@@ -32,7 +32,10 @@ void mpu6500_write(uint8_t reg, uint8_t value);
 void mpu6500_read_burst(uint8_t reg, uint8_t *buf, uint32_t len);
 
 /* Reset sequence for SPI (register map p.42), then SPI-only mode (p.40).
-   Takes about 200 ms. Uses delay.h. */
+   Takes about 200 ms, waiting with wait_ms. mpu6500_reset() waits with
+   delay.h's delay_ms, which only works where nothing else uses SysTick; under
+   an RTOS, pass its own delay. */
+void mpu6500_reset_wait(void (*wait_ms)(uint32_t ms));
 void mpu6500_reset(void);
 void mpu6500_spi_only(void);            /* the last step alone */
 

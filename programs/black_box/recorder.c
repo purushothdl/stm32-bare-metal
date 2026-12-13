@@ -40,17 +40,20 @@ static int is_dead(const reading_t *r)
 
 /* The sensor is answering after silence. The reading that showed it cannot be
    trusted: if the power was lost, it is in the wrong range. */
-static void sensor_returned(uint32_t number)
+static void sensor_returned(void)
 {
-    sampler_sensor_t sensor = sampler_check();
+    sampler_counts_t s;
 
-    if (sensor == SAMPLER_GONE) {
+    if (sampler_check() == SAMPLER_GONE) {
         return;                             /* try again at the next live reading */
     }
-    if (sensor == SAMPLER_SET_UP) {
-        g_set_ups++;
-        g_armed_at = number + 1u;           /* it needs a good second before a knock again */
-    }
+    g_set_ups++;
+
+    /* Any return needs a good second before a knock counts again: a wire
+       settling in makes jumps as big as a knock. Counted from after the check's
+       pause, as reading numbers are beats. */
+    sampler_counts(&s);
+    g_armed_at = s.beats + 1u;
     g_sensor_ok = 1;
 }
 
@@ -78,7 +81,7 @@ void recorder_task(void)
             g_sensor_ok = 0;
             usable = 0;
         } else if (!g_sensor_ok) {
-            sensor_returned(r.number);
+            sensor_returned();
             last = 0u;                      /* the pause's gap is not a miss */
         }
 

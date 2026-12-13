@@ -27,6 +27,33 @@ void talk_init(baton_task_t *record, baton_task_t *detect)
 
 /* ---------- commands ---------- */
 
+/* Restarts the watchdog only if Record and Detect made progress since the
+ * last call:
+ *   Record   received at least one reading (one comes every 1 ms, even from an
+ *            unplugged sensor)
+ *   Detect   took at least one, or has none waiting (an unplugged sensor sends
+ *            it nothing)
+ * A miss only skips one restart: the board resets after about 1 s of misses.
+ * Talk calls it every TALK_POLL_MS, and between dump lines. */
+static void tend(void)
+{
+    static uint32_t last_received, last_taken;
+    recorder_counts_t c;
+    uint32_t taken, waiting;
+
+    recorder_counts(&c);
+    detect_progress(&taken, &waiting);
+
+    int record_ok = c.received != last_received;
+    int detect_ok = taken != last_taken || waiting == 0u;
+
+    last_received = c.received;
+    last_taken = taken;
+    if (record_ok && detect_ok) {
+        watchdog_kick();
+    }
+}
+
 static void cmd_status(char *args[])
 {
     recorder_counts_t c;
@@ -146,7 +173,7 @@ static void cmd_dump(char *args[])
             imu_print_csv(&values);
             uart_puts("\r\n");
             printed++;
-            watchdog_kick();                /* the whole dump takes about 8 s */
+            tend();                         /* the whole dump takes about 8 s */
         }
     }
     cli_print_num("end: ", printed);
@@ -172,7 +199,7 @@ static void cmd_stuck(char *args[])
     uint32_t s;
 
     if (!parse_u32(args[1], &s) || s == 0u || s > STUCK_MAX_S) {
-        uart_puts("usage: stuck record|detect|talk <1-60 seconds>\r\n");
+        uart_puts("usage: stuck record|detect|talk|timer <1-60 seconds>\r\n");
         return;
     }
     if (streq(args[0], "record")) {
@@ -182,8 +209,16 @@ static void cmd_stuck(char *args[])
     } else if (streq(args[0], "talk")) {
         stuck_spin(s * 1000u);              /* Talk is the one running this */
         uart_puts("talk is back\r\n");
+    } else if (streq(args[0], "timer")) {
+        sampler_pause(1);
+        for (uint32_t t = 0u; t < s * 1000u; t += TALK_POLL_MS) {
+            tend();                         /* Talk keeps tending: only Record is missing */
+            baton_delay(TALK_POLL_MS);
+        }
+        sampler_pause(0);
+        uart_puts("timer is back\r\n");
     } else {
-        uart_puts("usage: stuck record|detect|talk <1-60 seconds>\r\n");
+        uart_puts("usage: stuck record|detect|talk|timer <1-60 seconds>\r\n");
     }
 }
 
@@ -216,7 +251,7 @@ void talk_task(void)
         while (!uart_rx_empty()) {
             cli_feed((char)uart_rx_pop());
         }
-        watchdog_kick();
+        tend();
         baton_delay(TALK_POLL_MS);
     }
 }

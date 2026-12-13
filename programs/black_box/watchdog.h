@@ -5,8 +5,9 @@
  * The independent watchdog (IWDG, RM0390 section 20): a countdown on its own
  * 32 kHz clock. If nothing restarts it within about 1 s, the chip resets.
  *
- * Step 4d-1: Talk restarts it, from its loop and between dump lines. A Talk
- * that stops running (or a Record or Detect that starves it) resets the board.
+ * Talk restarts it, from its loop and between dump lines, but only while
+ * Record and Detect are making progress (talk.c, tend()). So the board resets
+ * if any task spins (Talk gets no turn) or waits forever (Talk sees no progress).
  */
 
 /* Call once, before baton_start(). Saves why the chip last reset, then starts

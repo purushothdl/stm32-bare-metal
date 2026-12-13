@@ -12,7 +12,7 @@
  * the second before and after a knock. The sensor is wired as in programs/imu.
  *
  *   sampler.c      hardware: reads the sensor every 1 ms into Record's tray
- *   watchdog.c     resets the chip if Talk stops restarting it
+ *   watchdog.c     resets the chip unless Talk sees every task making progress
  *
  * Tasks, most important first:
  *   recorder.c     saves each reading, and gives Detect a copy

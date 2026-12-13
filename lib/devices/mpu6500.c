@@ -52,13 +52,18 @@ void mpu6500_spi_only(void)
     gap();
 }
 
-void mpu6500_reset(void)
+void mpu6500_reset_wait(void (*wait_ms)(uint32_t ms))
 {
     mpu6500_write(MPU6500_REG_PWR_MGMT_1, DEVICE_RESET);
-    delay_ms(RESET_WAIT_MS);
+    wait_ms(RESET_WAIT_MS);
     mpu6500_write(MPU6500_REG_SIGNAL_PATH_RESET, PATH_RESET_ALL);
-    delay_ms(RESET_WAIT_MS);
+    wait_ms(RESET_WAIT_MS);
     mpu6500_spi_only();
+}
+
+void mpu6500_reset(void)
+{
+    mpu6500_reset_wait(delay_ms);
 }
 
 static uint8_t range_bits(mpu6500_range_t range)

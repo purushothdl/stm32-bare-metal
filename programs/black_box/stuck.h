@@ -9,6 +9,9 @@
  *
  *   Talk   --> stuck_ask(): "Detect, get stuck for 5000 ms"
  *   Detect --> stuck_here(), called once per reading: spins if it was asked
+ *
+ * `stuck timer` is the other kind of fault: nothing spins, Record just waits
+ * for readings that do not come (talk.c, sampler_pause()).
  */
 
 typedef enum {

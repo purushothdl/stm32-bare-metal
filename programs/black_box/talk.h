@@ -13,7 +13,7 @@
  *   dump           print the saved recording, oldest first, as CSV
  *   flood <n>      a test: n characters typed at full speed (flood.c)
  *   stuck <task> <s>  a test: record, detect or talk stops sleeping for s
- *                  seconds (stuck.c)
+ *                  seconds, or `timer` stops the readings (stuck.c)
  *   arm            forget the knock and wait for the next one
  */
 

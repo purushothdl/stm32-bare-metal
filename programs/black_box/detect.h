@@ -30,4 +30,8 @@ void detect_task(void);
 uint32_t detect_take_biggest(void);         /* biggest jump since the last call */
 uint32_t detect_dropped(void);              /* readings it was too late to check */
 
+/* For the watchdog check: how many readings Detect has taken so far, and how
+   many are in its tray. With none waiting, Detect has nothing to do. */
+void detect_progress(uint32_t *taken, uint32_t *waiting);
+
 #endif
