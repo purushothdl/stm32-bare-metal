@@ -26,6 +26,7 @@ Use the `pdf-mcp` tools (`pdf_search`, `pdf_get_toc`, `pdf_read_pages`) to query
 | MPU-6500 — 6-axis motion sensor, product specification (pins, SPI timing) | `MPU6500.pdf` | 41 | [docs/components/mpu6500.md](components/mpu6500.md) |
 | MPU-6500 — Register Map and Descriptions | `MPU6500-registers.pdf` | 47 | [docs/components/mpu6500.md](components/mpu6500.md) |
 | SN74HC595 — 8-bit shift register (SPI-like, write-only) | `sn74hc595.pdf` | 41 | [docs/components/sn74hc595.md](components/sn74hc595.md) |
+| SSD1306 — 128x64 OLED driver (the 0.96 inch I2C display), plus its charge pump app note | `SSD1306.pdf` | 65 | [docs/components/ssd1306.md](components/ssd1306.md) |
 
 A component's registers come from its own datasheet, never from the STM32 SVD
 or RM0390. The STM32 side of the link (SPI, I2C, UART setup) still comes from RM0390.

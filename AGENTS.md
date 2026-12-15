@@ -40,10 +40,11 @@ New component datasheets go in `Components/`, with an index in `docs/components/
 - `MPU6500.pdf` — InvenSense MPU-6500 product specification (41 pages): pins, SPI rules and timing (max 1 MHz), start-up time
 - `MPU6500-registers.pdf` — MPU-6500 Register Map and Descriptions (47 pages): register addresses and bits (WHO_AM_I, power management, data registers, SPI reset sequence)
 - `sn74hc595.pdf` — TI SN74HC595 8-bit shift register (41 pages): DIP pin numbers, function table, timing
+- `SSD1306.pdf` — Solomon Systech SSD1306 OLED driver (65 pages: datasheet, then a charge pump app note): I2C address and control byte, GDDRAM pages, command table, I2C timing (400 kHz max), init sequence
 
 Use the `pdf-mcp` tools (`pdf_search`, `pdf_get_toc`, `pdf_read_pages`) to query
 them. Indexes live under `docs/` — start at `docs/contents.md` to pick a
-document, then open its per-doc index (`rm0390.md`, `datasheet.md`, `um1724.md`, `pm0214.md`, and `components/mfrc522.md`, `components/mf1s50.md`, `components/mpu6500.md`, `components/sn74hc595.md`)
+document, then open its per-doc index (`rm0390.md`, `datasheet.md`, `um1724.md`, `pm0214.md`, and `components/mfrc522.md`, `components/mf1s50.md`, `components/mpu6500.md`, `components/sn74hc595.md`, `components/ssd1306.md`)
 to find the chapter/section/table. Do not dump full TOCs into context; query on demand.
 
 ## Conventions
