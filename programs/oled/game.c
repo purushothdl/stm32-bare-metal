@@ -1,4 +1,3 @@
-#include "clock.h"
 #include "cycles.h"
 #include "draw.h"
 #include "game.h"
@@ -7,7 +6,6 @@
 
 #define CURSOR_SIZE     4
 #define RING_GAP        2
-#define HZ_PER_MHZ      1000000u
 
 /* The world: everything that carries over from one tick to the next. */
 typedef struct {
@@ -44,7 +42,6 @@ void game_run(uint32_t hz, int (*stop)(void), game_stats_t *stats)
 {
     world_t w = { (DRAW_WIDTH - CURSOR_SIZE) / 2, (DRAW_HEIGHT - CURSOR_SIZE) / 2, 0u };
     input_t in;
-    uint32_t cycles_per_us = clock_sysclk_hz() / HZ_PER_MHZ;
 
     *stats = (game_stats_t){ 0 };
     cycles_start();                     /* frame timing: up to 93 ms, far over a tick */
@@ -67,7 +64,7 @@ void game_run(uint32_t hz, int (*stop)(void), game_stats_t *stats)
             break;
         }
 
-        uint32_t work = cycles_since(t0) / cycles_per_us;
+        uint32_t work = cycles_to_us(cycles_since(t0));
         stats->work_total_us += work;
         if (work > stats->work_max_us) {
             stats->work_max_us = work;

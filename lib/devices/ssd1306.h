@@ -17,6 +17,7 @@
  * (lib/core/i2c_dma.h; i2c_dma_init() first).
  */
 #define SSD1306_ADDR         0x3Cu      /* SA0 low (0111100), datasheet 8.1.5; scan found it */
+#define SSD1306_ADDR_ALT     0x3Du      /* SA0 high (0111101): the other address the chip can take */
 #define SSD1306_WIDTH        128u
 #define SSD1306_HEIGHT       64u
 #define SSD1306_PAGES        (SSD1306_HEIGHT / 8u)

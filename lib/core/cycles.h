@@ -2,6 +2,7 @@
 #define CYCLES_H
 
 #include "stm32f4xx.h"
+#include "clock.h"
 
 /*
  * A cycle counter for timing and timeouts: SysTick running free at the CPU
@@ -22,6 +23,7 @@
  * In the header as static inline: the cost of a read is part of what gets timed.
  */
 #define CYCLES_MASK     0x00FFFFFFu
+#define CYCLES_HZ_PER_MHZ  1000000u
 
 static inline void cycles_start(void)
 {
@@ -38,6 +40,13 @@ static inline uint32_t cycles_now(void)
 static inline uint32_t cycles_since(uint32_t t0)
 {
     return (t0 - cycles_now()) & CYCLES_MASK;   /* counts down, so t0 is the larger value */
+}
+
+/* A count of CPU cycles in microseconds, at the clock running now
+   (180 cycles a microsecond after clock_init(), 16 without it). */
+static inline uint32_t cycles_to_us(uint32_t cycles)
+{
+    return cycles / (clock_sysclk_hz() / CYCLES_HZ_PER_MHZ);
 }
 
 #endif
