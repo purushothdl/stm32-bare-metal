@@ -55,6 +55,8 @@
  *   show              send the frame (after tear: the cleared one)
  *   stick             the joystick: raw X and Y, and the direction they give,
  *                     10 times a second on one line; any key stops
+ *   cursor            a 4x4 square steered by the stick, as fast as frames can
+ *                     go out; any key stops and prints frames per second
  *
  * Every drawing command shows the frame straight away. The game will not:
  * it draws a whole picture, then shows it once.
@@ -352,6 +354,67 @@ static void cmd_stick(char *args[])
     uart_puts("\r\n");
 }
 
+#define CURSOR_SIZE     4
+
+/* Keeps v within lo..hi. */
+static int clamp(int v, int lo, int hi)
+{
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+/* The first game loop: read, move, draw, show, again. Nothing paces it on
+   purpose: draw_show_async() waits for the previous frame to finish going
+   out, so the wire (23.6 ms a frame) sets the speed. Step 6 replaces that
+   with a fixed tick. */
+static void cmd_cursor(char *args[])
+{
+    input_t in;
+    int x = (DRAW_WIDTH - CURSOR_SIZE) / 2;
+    int y = (DRAW_HEIGHT - CURSOR_SIZE) / 2;
+    uint32_t frames = 0u;
+    uint32_t total_us = 0u;
+    uint32_t us_per_cycle_div = clock_sysclk_hz() / HZ_PER_MHZ;
+    (void)args;
+
+    uart_puts("any key stops\r\n");
+    cycles_start();                         /* stick's delay_ms() may have stopped SysTick */
+    uint32_t last = cycles_now();
+
+    while (uart_rx_empty()) {
+        input_read(&in);
+        x = clamp(x + in.dx, 0, DRAW_WIDTH - CURSOR_SIZE);
+        y = clamp(y + in.dy, 0, DRAW_HEIGHT - CURSOR_SIZE);
+
+        draw_clear();
+        draw_rect(x, y, CURSOR_SIZE, CURSOR_SIZE, 1);
+        if (draw_show_async() != I2C_OK) {
+            uart_puts("send did not start\r\n");
+            break;
+        }
+
+        /* One frame's time, from this show to the last. Each is far under
+           SysTick's 93 ms, so adding them up never meets the wrap. */
+        uint32_t now = cycles_now();
+        total_us += cycles_since(last) / us_per_cycle_div;
+        last = now;
+        frames++;
+    }
+    if (!uart_rx_empty()) {
+        (void)uart_rx_pop();                /* the key that stopped it */
+    }
+    print_result(draw_wait());
+
+    cli_print_num("frames ", frames);
+    cli_print_num("  in ms ", total_us / US_PER_MS);
+    if (total_us >= US_PER_MS) {
+        /* frames x 1000 / ms, not frames x 1e6 / us: the first fits 32 bits up to
+           4 million frames (over a day at 42 a second); a 64-bit divide needs a library we do
+           not link (-nostdlib). */
+        cli_print_num("  -> frames per second ", frames * US_PER_MS / (total_us / US_PER_MS));
+    }
+    uart_puts("\r\n");
+}
+
 static const cli_cmd_t g_cmds[] = {
     { "scan",  0u, "scan",            cmd_scan },
     { "speed", 1u, "speed <100|400>", cmd_speed },
@@ -365,6 +428,7 @@ static const cli_cmd_t g_cmds[] = {
     { "tear",  1u, "tear <ms>",       cmd_tear },
     { "show",  0u, "show",            cmd_show },
     { "stick", 0u, "stick",           cmd_stick },
+    { "cursor", 0u, "cursor",         cmd_cursor },
 };
 
 int main(void)
