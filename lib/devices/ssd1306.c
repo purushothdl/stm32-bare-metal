@@ -1,3 +1,4 @@
+#include "i2c_dma.h"
 #include "ssd1306.h"
 
 /* Control byte after the address (datasheet 8.1.5.1): Co = 0 (only data
@@ -73,14 +74,25 @@ i2c_result_t ssd1306_init(void)
     return commands(g_init, sizeof g_init);
 }
 
-i2c_result_t ssd1306_send(const uint8_t *frame)
+i2c_result_t ssd1306_send(ssd1306_frame_t *frame)
 {
     i2c_result_t r = commands(g_whole_screen, sizeof g_whole_screen);
 
     if (r != I2C_OK) {
         return r;
     }
-    return i2c_write(SSD1306_ADDR, CTRL_DATA, frame, SSD1306_FRAME_BYTES);
+    return i2c_write(SSD1306_ADDR, CTRL_DATA, frame->pixels, SSD1306_FRAME_BYTES);
+}
+
+i2c_result_t ssd1306_send_dma(ssd1306_frame_t *frame)
+{
+    i2c_result_t r = commands(g_whole_screen, sizeof g_whole_screen);
+
+    if (r != I2C_OK) {
+        return r;
+    }
+    frame->ctrl = CTRL_DATA;
+    return i2c_dma_write(SSD1306_ADDR, &frame->ctrl, sizeof *frame);
 }
 
 i2c_result_t ssd1306_invert(int on)

@@ -1,9 +1,16 @@
 #include "draw.h"
+#include "i2c_dma.h"
 #include "ssd1306.h"
 
 /* Laid out the way the SSD1306 memory is (ssd1306.h): 8 pages of 128 bytes,
-   each byte a column of 8 pixels, bit 0 at the top. So it goes out as is. */
-static uint8_t g_frame[SSD1306_FRAME_BYTES];
+   each byte a column of 8 pixels, bit 0 at the top. So it goes out as is.
+
+   Two of them. At any moment one is "back", the one we draw into, and the
+   other is "front", the one DMA may be reading. Every draw_* call works on
+   g_back only, so it can never touch bytes that are still going out. */
+static ssd1306_frame_t g_frames[2];
+static ssd1306_frame_t *g_back = &g_frames[0];
+static ssd1306_frame_t *g_front = &g_frames[1];
 
 #define ROWS_PER_PAGE   8
 
@@ -15,7 +22,7 @@ static int on_screen(int x, int y)
 void draw_clear(void)
 {
     for (uint32_t i = 0u; i < SSD1306_FRAME_BYTES; i++) {
-        g_frame[i] = 0u;
+        g_back->pixels[i] = 0u;
     }
 }
 
@@ -28,9 +35,9 @@ void draw_pixel(int x, int y, int on)
     uint8_t bit = (uint8_t)(1u << (y % ROWS_PER_PAGE));
 
     if (on) {
-        g_frame[i] |= bit;
+        g_back->pixels[i] |= bit;
     } else {
-        g_frame[i] &= (uint8_t)~bit;
+        g_back->pixels[i] &= (uint8_t)~bit;
     }
 }
 
@@ -40,7 +47,7 @@ int draw_get(int x, int y)
         return 0;
     }
     uint32_t i = (uint32_t)(y / ROWS_PER_PAGE) * DRAW_WIDTH + (uint32_t)x;
-    return (g_frame[i] >> (y % ROWS_PER_PAGE)) & 1u;
+    return (g_back->pixels[i] >> (y % ROWS_PER_PAGE)) & 1u;
 }
 
 void draw_rect(int x, int y, int w, int h, int on)
@@ -60,7 +67,46 @@ void draw_frame(int x, int y, int w, int h)
     draw_rect(x + w - 1, y, 1, h, 1);       /* right */
 }
 
-i2c_result_t draw_show(void)
+i2c_result_t draw_show_async(void)
 {
-    return ssd1306_send(g_frame);
+    /* 1. The front frame may still be going out. Wait for it: after the
+          swap it becomes the one we draw into. */
+    (void)draw_wait();                  /* its result was the last send's */
+
+    /* 2. Send what we drew. */
+    i2c_result_t r = ssd1306_send_dma(g_back);
+    if (r != I2C_OK) {
+        return r;                       /* nothing in flight: keep drawing where we were */
+    }
+
+    /* 3. Swap: the frame on its way out is front now, and DMA owns it. */
+    ssd1306_frame_t *sent = g_back;
+    g_back = g_front;
+    g_front = sent;
+
+    /* 4. Start the new back frame as a copy of what is being shown, so the
+          next draw_* adds to the picture instead of to one two sends old.
+          Reading the front frame is safe: DMA only reads it too. About 6 us. */
+    for (uint32_t i = 0u; i < SSD1306_FRAME_BYTES; i++) {
+        g_back->pixels[i] = g_front->pixels[i];
+    }
+    return I2C_OK;
+}
+
+int draw_busy(void)
+{
+    return i2c_dma_busy();
+}
+
+i2c_result_t draw_wait(void)
+{
+    while (i2c_dma_busy()) {
+    }
+    return i2c_dma_result();
+}
+
+i2c_result_t draw_show_polled(void)
+{
+    (void)draw_wait();                  /* the front frame is no longer needed after this */
+    return ssd1306_send(g_back);
 }

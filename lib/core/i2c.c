@@ -1,6 +1,7 @@
 #include "stm32f4xx.h"
 #include "clock.h"
 #include "i2c.h"
+#include "i2c_bus.h"
 
 #define I2C1_AF         4u              /* datasheet Table 11, AF4 column: I2C1/2/3 */
 #define SCL_PIN         8u
@@ -108,9 +109,8 @@ static void stop(void)
 }
 
 /* Start and address, up to the device's answer (RM0390 Figure 275, EV5 and
-   EV6). On I2C_OK the bus is ours and the next byte can go to DR; on any
-   other result a stop has already been sent. */
-static i2c_result_t begin(uint8_t addr)
+   EV6). */
+i2c_result_t i2c_begin(uint8_t addr)
 {
     uint32_t sr1;
 
@@ -161,9 +161,8 @@ static i2c_result_t put(uint8_t byte)
     return I2C_OK;
 }
 
-/* EV8_2: waits until the last byte has fully left (TxE and BTF, and an
-   answer to it), then stops. Stopping on TxE alone would cut it off. */
-static i2c_result_t end(i2c_result_t r)
+/* EV8_2: stopping on TxE alone would cut the last byte off. */
+i2c_result_t i2c_end(i2c_result_t r)
 {
     if (r == I2C_OK) {
         uint32_t sr1 = wait_sr1(I2C_SR1_BTF | I2C_SR1_AF);
@@ -180,7 +179,7 @@ static i2c_result_t end(i2c_result_t r)
 
 i2c_result_t i2c_probe(uint8_t addr)
 {
-    i2c_result_t r = begin(addr);
+    i2c_result_t r = i2c_begin(addr);
 
     if (r == I2C_OK) {
         stop();
@@ -190,7 +189,7 @@ i2c_result_t i2c_probe(uint8_t addr)
 
 i2c_result_t i2c_write(uint8_t addr, uint8_t prefix, const uint8_t *data, uint32_t n)
 {
-    i2c_result_t r = begin(addr);
+    i2c_result_t r = i2c_begin(addr);
 
     if (r != I2C_OK) {
         return r;
@@ -199,7 +198,7 @@ i2c_result_t i2c_write(uint8_t addr, uint8_t prefix, const uint8_t *data, uint32
     for (uint32_t i = 0u; i < n && r == I2C_OK; i++) {
         r = put(data[i]);
     }
-    return end(r);
+    return i2c_end(r);
 }
 
 const char *i2c_result_name(i2c_result_t r)
@@ -209,6 +208,7 @@ const char *i2c_result_name(i2c_result_t r)
     case I2C_NACK:    return "no answer (NACK)";
     case I2C_TIMEOUT: return "timeout";
     case I2C_BUSY:    return "bus busy";
+    case I2C_DMA_ERROR: return "DMA error";
     }
     return "?";
 }

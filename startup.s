@@ -33,16 +33,22 @@
 .word Default_Handler
 .endr
 .word TIM3_IRQHandler        /* 0xB4  TIM3 (IRQ 29) */
-.rept 7                      /* 0xB8..0xD0  IRQ 30..36 (no handler yet) */
+.word Default_Handler        /* 0xB8  IRQ 30 (no handler yet) */
+.word Default_Handler        /* 0xBC  IRQ 31 (no handler yet) */
+.word I2C1_ER_IRQHandler     /* 0xC0  I2C1 error (IRQ 32) */
+.rept 4                      /* 0xC4..0xD0  IRQ 33..36 (no handler yet) */
 .word Default_Handler
 .endr
 .word USART1_IRQHandler      /* 0xD4  USART1 (IRQ 37) */
 .word USART2_IRQHandler      /* 0xD8  USART2 (IRQ 38) */
 .word Default_Handler        /* 0xDC  IRQ 39 (no handler yet) */
 .word EXTI15_10_IRQHandler   /* 0xE0  EXTI15_10 (IRQ 40) */
-.rept 9                      /* 0xE4..0x104  IRQ 41..49 (no handler yet) */
+.rept 6                      /* 0xE4..0xF8  IRQ 41..46 (no handler yet) */
 .word Default_Handler
 .endr
+.word DMA1_Stream7_IRQHandler /* 0xFC  DMA1 stream 7 (IRQ 47) */
+.word Default_Handler        /* 0x100 IRQ 48 (no handler yet) */
+.word Default_Handler        /* 0x104 IRQ 49 (no handler yet) */
 .word TIM5_IRQHandler        /* 0x108 TIM5 (IRQ 50) */
 .rept 5                      /* 0x10C..0x11C  IRQ 51..55 (no handler yet) */
 .word Default_Handler
@@ -126,6 +132,12 @@ Default_Handler:
 
 .weak DMA2_Stream2_IRQHandler
 .thumb_set DMA2_Stream2_IRQHandler, Default_Handler
+
+.weak I2C1_ER_IRQHandler
+.thumb_set I2C1_ER_IRQHandler, Default_Handler
+
+.weak DMA1_Stream7_IRQHandler
+.thumb_set DMA1_Stream7_IRQHandler, Default_Handler
 
 /* Only programs that need fault reports define HardFault_Handler. */
 .weak HardFault_Handler

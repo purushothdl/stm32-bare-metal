@@ -4,6 +4,7 @@
 #include "draw.h"
 #include "fmt.h"
 #include "i2c.h"
+#include "i2c_dma.h"
 #include "ssd1306.h"
 #include "uart.h"
 
@@ -13,6 +14,7 @@
  *
  *   draw.c                 our copy of the screen: pixels and shapes, then show
  *   lib/core/i2c.c         the bus: start, address, bytes, stop
+ *   lib/core/i2c_dma.c     the same with DMA moving the bytes
  *   lib/devices/ssd1306.c  the chip: its commands, sending a frame
  *   programs/oled/         the program: drawing, input and later the game,
  *                          each in its own file; main.c only the commands
@@ -35,7 +37,13 @@
  *   pixel <x> <y>     light one pixel (0,0 is top left)
  *   box <x> <y> <size>   a filled square
  *   border            an outline round the whole screen: are all four edges there?
- *   time              time drawing a test picture, and sending it (400 kHz only)
+ *   time              time drawing a test picture, then sending it polled and by
+ *                     DMA (400 kHz only)
+ *   tear <ms>         light the whole frame and send it; <ms> into the send, clear
+ *                     the frame. With one frame (step 4a) the part already sent
+ *                     stayed lit; with two (4b) the clear lands in the other
+ *                     frame, so the whole screen stays lit
+ *   show              send the frame (after tear: the cleared one)
  *
  * Every drawing command shows the frame straight away. The game will not:
  * it draws a whole picture, then shows it once.
@@ -48,11 +56,12 @@
 #define HZ_PER_MHZ      1000000u
 #define US_PER_MS       1000u
 
-/* Bytes on the wire for one draw_show(): the window commands (address,
+/* Bytes on the wire for one draw_show_async(): the window commands (address,
    control byte, 6 commands), then the frame (address, control byte, 1024).
    Each byte takes 9 clocks: 8 bits and the ACK. */
 #define SHOW_BYTES      (8u + 2u + SSD1306_FRAME_BYTES)
 #define CLOCKS_PER_BYTE 9u
+#define TEAR_MS_MAX     23u             /* a whole send is about 24 ms */
 
 static void print_result(i2c_result_t r)
 {
@@ -122,10 +131,14 @@ static void cmd_invert(char *args[])
     print_result(ssd1306_invert((int)on));
 }
 
-static void show(void)
+/* For the commands: start the send, then wait, so an error can be printed. */
+static void show_and_wait(void)
 {
-    i2c_result_t r = draw_show();
+    i2c_result_t r = draw_show_async();
 
+    if (r == I2C_OK) {
+        r = draw_wait();
+    }
     if (r != I2C_OK) {
         print_result(r);
     }
@@ -147,7 +160,7 @@ static void cmd_clear(char *args[])
 {
     (void)args;
     draw_clear();
-    show();
+    show_and_wait();
 }
 
 static void cmd_pixel(char *args[])
@@ -160,7 +173,7 @@ static void cmd_pixel(char *args[])
         return;
     }
     draw_pixel(x, y, 1);
-    show();
+    show_and_wait();
 }
 
 /* A square: the command line takes at most 3 numbers. draw_rect itself
@@ -176,14 +189,14 @@ static void cmd_box(char *args[])
         }
     }
     draw_rect(v[0], v[1], v[2], v[2], 1);
-    show();
+    show_and_wait();
 }
 
 static void cmd_border(char *args[])
 {
     (void)args;
     draw_frame(0, 0, DRAW_WIDTH, DRAW_HEIGHT);
-    show();
+    show_and_wait();
 }
 
 static void print_us(const char *label, uint32_t cycles)
@@ -192,13 +205,20 @@ static void print_us(const char *label, uint32_t cycles)
     uart_puts(" us\r\n");
 }
 
+/* SysTick counts 24 bits, 93 ms at 180 MHz; a 100 kHz show takes about that. */
+static int fast_enough(void)
+{
+    if (i2c_scl_hz() < I2C_FAST_HZ / 2u) {
+        uart_puts("speed 400 first: at 100 kHz a show is too long for the counter\r\n");
+        return 0;
+    }
+    return 1;
+}
+
 static void cmd_time(char *args[])
 {
     (void)args;
-
-    /* SysTick counts 24 bits, 93 ms at 180 MHz; a 100 kHz show takes about that. */
-    if (i2c_scl_hz() < I2C_FAST_HZ / 2u) {
-        uart_puts("speed 400 first: a 100 kHz show is too long for the counter\r\n");
+    if (!fast_enough()) {
         return;
     }
     cycles_start();
@@ -210,17 +230,82 @@ static void cmd_time(char *args[])
     uint32_t drawing = cycles_since(t0);
 
     t0 = cycles_now();
-    i2c_result_t r = draw_show();
-    uint32_t sending = cycles_since(t0);
-
+    i2c_result_t r = draw_show_polled();
+    uint32_t polled = cycles_since(t0);
     if (r != I2C_OK) {
         print_result(r);
         return;
     }
-    print_us("draw  ", drawing);
-    print_us("show  ", sending);
-    cli_print_num("wire  ", SHOW_BYTES * CLOCKS_PER_BYTE * US_PER_MS / (i2c_scl_hz() / KHZ));
+
+    /* By DMA: the CPU is ours again when draw_show_async() returns; the bytes
+       are still going until draw_busy() drops. */
+    t0 = cycles_now();
+    r = draw_show_async();
+    uint32_t cpu = cycles_since(t0);
+    if (r != I2C_OK) {
+        print_result(r);
+        return;
+    }
+    r = draw_wait();
+    uint32_t total = cycles_since(t0);
+    if (r != I2C_OK) {
+        print_result(r);
+        return;
+    }
+
+    print_us("draw         ", drawing);
+    print_us("show polled  ", polled);
+    print_us("show DMA cpu ", cpu);
+    print_us("show DMA all ", total);
+    cli_print_num("wire         ", SHOW_BYTES * CLOCKS_PER_BYTE * US_PER_MS / (i2c_scl_hz() / KHZ));
     uart_puts(" us  (bytes x 9 clocks, no gaps)\r\n");
+}
+
+static void cmd_tear(char *args[])
+{
+    uint32_t ms;
+
+    if (!parse_u32(args[0], &ms) || ms > TEAR_MS_MAX) {
+        uart_puts("tear <0-23>\r\n");
+        return;
+    }
+    if (!fast_enough()) {
+        return;
+    }
+
+    /* Start from a dark screen, so only what this send delivers is lit. */
+    draw_clear();
+    show_and_wait();
+
+    draw_rect(0, 0, DRAW_WIDTH, DRAW_HEIGHT, 1);
+    cycles_start();
+    uint32_t t0 = cycles_now();
+    if (draw_show_async() != I2C_OK) {
+        uart_puts("send did not start\r\n");
+        return;
+    }
+    while (cycles_since(t0) < ms * (clock_sysclk_hz() / US_PER_MS)) {
+    }
+
+    /* The "game" draws the next picture while DMA is still reading this one.
+       draw_clear() now writes the back frame, not the one going out. */
+    uint32_t left = i2c_dma_remaining();
+    draw_clear();
+    i2c_result_t r = draw_wait();
+
+    /* left counts the ctrl byte too, so pixels sent = all + 1 - left. */
+    uint32_t sent = SSD1306_FRAME_BYTES + 1u - left;
+    cli_print_num("pixel bytes sent before the clear ", sent);
+    uart_puts("\r\nthe whole screen should still be lit; `show` sends the cleared frame\r\n");
+    if (r != I2C_OK) {
+        print_result(r);
+    }
+}
+
+static void cmd_show(char *args[])
+{
+    (void)args;
+    show_and_wait();
 }
 
 static const cli_cmd_t g_cmds[] = {
@@ -233,6 +318,8 @@ static const cli_cmd_t g_cmds[] = {
     { "box",   3u, "box <x> <y> <size>", cmd_box },
     { "border", 0u, "border",         cmd_border },
     { "time",  0u, "time",            cmd_time },
+    { "tear",  1u, "tear <ms>",       cmd_tear },
+    { "show",  0u, "show",            cmd_show },
 };
 
 int main(void)
@@ -240,6 +327,7 @@ int main(void)
     clock_init();
     uart_init();
     i2c_init(I2C_FAST_HZ);
+    i2c_dma_init();
     draw_clear();                       /* the frame starts blank; the screen is set up by `init` */
 
     uart_puts("\r\noled: SSD1306 over I2C1 (PB8 SCL, PB9 SDA)\r\n");

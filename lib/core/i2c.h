@@ -27,7 +27,9 @@ typedef enum {
     I2C_OK = 0,
     I2C_NACK,           /* nobody answered the address (or a byte) */
     I2C_TIMEOUT,        /* a step never finished: wiring, pull-ups, or a stuck device */
-    I2C_BUSY,           /* the bus looked in use before we started (SDA or SCL held low) */
+    I2C_BUSY,           /* the bus looked in use before we started (SDA or SCL held low),
+                           or a DMA write (i2c_dma.h) still has it */
+    I2C_DMA_ERROR,      /* the DMA stream reported a transfer error */
 } i2c_result_t;
 
 /* hz: I2C_STANDARD_HZ or I2C_FAST_HZ. */
