@@ -4,10 +4,12 @@
 #include "delay.h"
 #include "draw.h"
 #include "fmt.h"
+#include "game.h"
 #include "i2c.h"
 #include "i2c_dma.h"
 #include "input.h"
 #include "ssd1306.h"
+#include "tick.h"
 #include "uart.h"
 
 /*
@@ -16,6 +18,7 @@
  *
  *   draw.c                 our copy of the screen: pixels and shapes, then show
  *   input.c                the joystick as a direction (lib/core/adc.c reads it)
+ *   game.c                 the game loop on a fixed tick (lib/core/tick.c, TIM6)
  *   lib/core/i2c.c         the bus: start, address, bytes, stop
  *   lib/core/i2c_dma.c     the same with DMA moving the bytes
  *   lib/devices/ssd1306.c  the chip: its commands, sending a frame
@@ -59,6 +62,9 @@
  *   cursor            a 4x4 square steered by the stick, as fast as frames can
  *                     go out; holding the button draws a ring round it. Any key
  *                     stops and prints frames per second and button presses
+ *   play <hz>         the same square in the game loop, on a TIM6 tick of <hz>
+ *                     (10-60): it moves one pixel per tick. Any key stops and
+ *                     prints ticks, frames, missed ticks and the frame times
  *
  * Every drawing command shows the frame straight away. The game will not:
  * it draws a whole picture, then shows it once.
@@ -429,6 +435,42 @@ static void cmd_cursor(char *args[])
     uart_puts("\r\n");
 }
 
+#define PLAY_HZ_MIN     10u
+#define PLAY_HZ_MAX     60u
+
+static int key_pressed(void)
+{
+    if (uart_rx_empty()) {
+        return 0;
+    }
+    (void)uart_rx_pop();
+    return 1;
+}
+
+static void cmd_play(char *args[])
+{
+    uint32_t hz;
+    game_stats_t st;
+
+    if (!parse_u32(args[0], &hz) || hz < PLAY_HZ_MIN || hz > PLAY_HZ_MAX) {
+        uart_puts("play <10-60>\r\n");
+        return;
+    }
+    uart_puts("any key stops\r\n");
+    game_run(hz, key_pressed, &st);
+
+    cli_print_num("tick us ", tick_period_us());
+    cli_print_num("  ticks ", st.ticks);
+    cli_print_num("  frames ", st.frames);
+    cli_print_num("  missed ", st.missed);
+    uart_puts("\r\n");
+    if (st.frames > 0u) {
+        cli_print_num("frame us: average ", st.work_total_us / st.frames);
+        cli_print_num("  longest ", st.work_max_us);
+        uart_puts("\r\n");
+    }
+}
+
 static const cli_cmd_t g_cmds[] = {
     { "scan",  0u, "scan",            cmd_scan },
     { "speed", 1u, "speed <100|400>", cmd_speed },
@@ -443,6 +485,7 @@ static const cli_cmd_t g_cmds[] = {
     { "show",  0u, "show",            cmd_show },
     { "stick", 0u, "stick",           cmd_stick },
     { "cursor", 0u, "cursor",         cmd_cursor },
+    { "play",  1u, "play <hz>",       cmd_play },
 };
 
 int main(void)

@@ -50,9 +50,11 @@
 .word Default_Handler        /* 0x100 IRQ 48 (no handler yet) */
 .word Default_Handler        /* 0x104 IRQ 49 (no handler yet) */
 .word TIM5_IRQHandler        /* 0x108 TIM5 (IRQ 50) */
-.rept 5                      /* 0x10C..0x11C  IRQ 51..55 (no handler yet) */
+.rept 3                      /* 0x10C..0x114  IRQ 51..53 (no handler yet) */
 .word Default_Handler
 .endr
+.word TIM6_DAC_IRQHandler    /* 0x118 TIM6 and DAC (IRQ 54) */
+.word Default_Handler        /* 0x11C IRQ 55 (no handler yet) */
 .word DMA2_Stream0_IRQHandler /* 0x120 DMA2 stream 0 (IRQ 56) */
 .word Default_Handler        /* 0x124 IRQ 57 (no handler yet) */
 .word DMA2_Stream2_IRQHandler /* 0x128 DMA2 stream 2 (IRQ 58) */
@@ -138,6 +140,9 @@ Default_Handler:
 
 .weak DMA1_Stream7_IRQHandler
 .thumb_set DMA1_Stream7_IRQHandler, Default_Handler
+
+.weak TIM6_DAC_IRQHandler
+.thumb_set TIM6_DAC_IRQHandler, Default_Handler
 
 /* Only programs that need fault reports define HardFault_Handler. */
 .weak HardFault_Handler
