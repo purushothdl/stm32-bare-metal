@@ -36,6 +36,7 @@
  *   +5V           3V3   (so its ends are 0 and VDDA)
  *   VRx           PA0   A0
  *   VRy           PA1   A1
+ *   SW            PA8   D7    (the button: internal pull-up, pressed = low)
  *
  *   scan              try every address; the SSD1306 should answer at 0x3C
  *   speed <100|400>   I2C clock in kHz
@@ -56,7 +57,8 @@
  *   stick             the joystick: raw X and Y, and the direction they give,
  *                     10 times a second on one line; any key stops
  *   cursor            a 4x4 square steered by the stick, as fast as frames can
- *                     go out; any key stops and prints frames per second
+ *                     go out; holding the button draws a ring round it. Any key
+ *                     stops and prints frames per second and button presses
  *
  * Every drawing command shows the frame straight away. The game will not:
  * it draws a whole picture, then shows it once.
@@ -347,6 +349,7 @@ static void cmd_stick(char *args[])
         uart_puts(dir_name(in.dx, "left ", "right"));
         uart_puts(" ");
         uart_puts(dir_name(in.dy, "up  ", "down"));
+        uart_puts(in.fire ? "  FIRE" : "      ");
         uart_puts("      ");                /* covers a longer line before it */
         delay_ms(STICK_PAUSE_MS);
     }
@@ -355,6 +358,7 @@ static void cmd_stick(char *args[])
 }
 
 #define CURSOR_SIZE     4
+#define RING_GAP        2               /* pixels between the square and its ring */
 
 /* Keeps v within lo..hi. */
 static int clamp(int v, int lo, int hi)
@@ -372,6 +376,7 @@ static void cmd_cursor(char *args[])
     int x = (DRAW_WIDTH - CURSOR_SIZE) / 2;
     int y = (DRAW_HEIGHT - CURSOR_SIZE) / 2;
     uint32_t frames = 0u;
+    uint32_t presses = 0u;
     uint32_t total_us = 0u;
     uint32_t us_per_cycle_div = clock_sysclk_hz() / HZ_PER_MHZ;
     (void)args;
@@ -387,6 +392,13 @@ static void cmd_cursor(char *args[])
 
         draw_clear();
         draw_rect(x, y, CURSOR_SIZE, CURSOR_SIZE, 1);
+        if (in.fire) {
+            draw_frame(x - RING_GAP - 1, y - RING_GAP - 1,
+                       CURSOR_SIZE + 2 * (RING_GAP + 1), CURSOR_SIZE + 2 * (RING_GAP + 1));
+        }
+        if (in.fire_pressed) {
+            presses++;
+        }
         if (draw_show_async() != I2C_OK) {
             uart_puts("send did not start\r\n");
             break;
@@ -404,6 +416,8 @@ static void cmd_cursor(char *args[])
     }
     print_result(draw_wait());
 
+    cli_print_num("presses ", presses);
+    uart_puts("\r\n");
     cli_print_num("frames ", frames);
     cli_print_num("  in ms ", total_us / US_PER_MS);
     if (total_us >= US_PER_MS) {
