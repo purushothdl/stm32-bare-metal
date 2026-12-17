@@ -1,10 +1,12 @@
 #include "clock.h"
 #include "cli.h"
 #include "cycles.h"
+#include "delay.h"
 #include "draw.h"
 #include "fmt.h"
 #include "i2c.h"
 #include "i2c_dma.h"
+#include "input.h"
 #include "ssd1306.h"
 #include "uart.h"
 
@@ -13,6 +15,7 @@
  * game, so the code is split by job from the start:
  *
  *   draw.c                 our copy of the screen: pixels and shapes, then show
+ *   input.c                the joystick as a direction (lib/core/adc.c reads it)
  *   lib/core/i2c.c         the bus: start, address, bytes, stop
  *   lib/core/i2c_dma.c     the same with DMA moving the bytes
  *   lib/devices/ssd1306.c  the chip: its commands, sending a frame
@@ -27,6 +30,12 @@
  *   VCC           3V3
  *   SCL           PB8   D15
  *   SDA           PB9   D14
+ *
+ *   Joystick      Nucleo
+ *   GND           GND
+ *   +5V           3V3   (so its ends are 0 and VDDA)
+ *   VRx           PA0   A0
+ *   VRy           PA1   A1
  *
  *   scan              try every address; the SSD1306 should answer at 0x3C
  *   speed <100|400>   I2C clock in kHz
@@ -44,6 +53,8 @@
  *                     stayed lit; with two (4b) the clear lands in the other
  *                     frame, so the whole screen stays lit
  *   show              send the frame (after tear: the cleared one)
+ *   stick             the joystick: raw X and Y, and the direction they give,
+ *                     10 times a second on one line; any key stops
  *
  * Every drawing command shows the frame straight away. The game will not:
  * it draws a whole picture, then shows it once.
@@ -308,6 +319,39 @@ static void cmd_show(char *args[])
     show_and_wait();
 }
 
+#define STICK_PAUSE_MS  100u
+
+static const char *dir_name(int8_t d, const char *minus, const char *plus)
+{
+    return d < 0 ? minus : (d > 0 ? plus : "-");
+}
+
+static void cmd_stick(char *args[])
+{
+    input_t in;
+    (void)args;
+
+    cli_print_num("centre x ", input_centre_x());
+    cli_print_num("  y ", input_centre_y());
+    cli_print_num("  dead zone ", INPUT_DEAD_ZONE);
+    uart_puts("\r\nany key stops\r\n");
+
+    while (uart_rx_empty()) {
+        input_read(&in);
+        /* \r: back to the start of the line, so it updates in place. */
+        cli_print_num("\rx ", in.raw_x);
+        cli_print_num("  y ", in.raw_y);
+        uart_puts("  ->  ");
+        uart_puts(dir_name(in.dx, "left ", "right"));
+        uart_puts(" ");
+        uart_puts(dir_name(in.dy, "up  ", "down"));
+        uart_puts("      ");                /* covers a longer line before it */
+        delay_ms(STICK_PAUSE_MS);
+    }
+    (void)uart_rx_pop();                    /* the key that stopped it */
+    uart_puts("\r\n");
+}
+
 static const cli_cmd_t g_cmds[] = {
     { "scan",  0u, "scan",            cmd_scan },
     { "speed", 1u, "speed <100|400>", cmd_speed },
@@ -320,6 +364,7 @@ static const cli_cmd_t g_cmds[] = {
     { "time",  0u, "time",            cmd_time },
     { "tear",  1u, "tear <ms>",       cmd_tear },
     { "show",  0u, "show",            cmd_show },
+    { "stick", 0u, "stick",           cmd_stick },
 };
 
 int main(void)
@@ -328,6 +373,7 @@ int main(void)
     uart_init();
     i2c_init(I2C_FAST_HZ);
     i2c_dma_init();
+    input_init();                       /* reads the centre: leave the stick alone at reset */
     draw_clear();                       /* the frame starts blank; the screen is set up by `init` */
 
     uart_puts("\r\noled: SSD1306 over I2C1 (PB8 SCL, PB9 SDA)\r\n");
