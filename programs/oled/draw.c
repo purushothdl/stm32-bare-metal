@@ -51,11 +51,33 @@ int draw_get(int x, int y)
     return (g_back->pixels[i] >> (y % ROWS_PER_PAGE)) & 1u;
 }
 
+/* Whole bytes, not single pixels: one byte is 8 rows of a column, so each
+   page the rectangle touches needs one write per column. The mask picks the
+   rows of that page that are inside: all 8 in the middle, fewer at the top
+   and bottom edges. Clipped once here, so the loops need no checks. */
 void draw_rect(int x, int y, int w, int h, int on)
 {
-    for (int row = y; row < y + h; row++) {
-        for (int col = x; col < x + w; col++) {
-            draw_pixel(col, row, on);
+    int x0 = x < 0 ? 0 : x;
+    int y0 = y < 0 ? 0 : y;
+    int x1 = x + w > DRAW_WIDTH ? DRAW_WIDTH : x + w;       /* one past the end */
+    int y1 = y + h > DRAW_HEIGHT ? DRAW_HEIGHT : y + h;
+
+    if (x0 >= x1 || y0 >= y1) {
+        return;
+    }
+    for (int page = y0 / ROWS_PER_PAGE; page <= (y1 - 1) / ROWS_PER_PAGE; page++) {
+        int top = page * ROWS_PER_PAGE;
+        int first = y0 > top ? y0 - top : 0;                /* rows first..last of this page */
+        int last = y1 < top + ROWS_PER_PAGE ? y1 - top - 1 : ROWS_PER_PAGE - 1;
+        uint8_t mask = (uint8_t)((0xFFu << first) & (0xFFu >> (ROWS_PER_PAGE - 1 - last)));
+        uint8_t *p = &g_back->pixels[page * DRAW_WIDTH];
+
+        for (int col = x0; col < x1; col++) {
+            if (on) {
+                p[col] |= mask;
+            } else {
+                p[col] &= (uint8_t)~mask;
+            }
         }
     }
 }
