@@ -13,9 +13,10 @@
  * for the last one to leave the wire) inside one tick, or ticks are missed:
  * at 400 kHz a send takes 23.6 ms, so up to about 40 Hz fits.
  *
- * For now the world is the cursor from step 5: a square moving one pixel
- * per tick, with a ring while the button is held. update() and render()
- * are where the shooter goes.
+ * The world so far (step 7): a ship on the bottom row that the stick moves
+ * sideways, and bullets fired with the button. Bullets live in a fixed
+ * pool of slots inside the world; a press with every slot in use fires
+ * nothing (counted as refused).
  */
 typedef struct {
     uint32_t ticks;                     /* ticks that passed while it ran */
@@ -23,6 +24,8 @@ typedef struct {
     uint32_t missed;                    /* ticks with no frame: the loop was late */
     uint32_t work_max_us;               /* longest frame, from the tick to show returning */
     uint32_t work_total_us;             /* for the average */
+    uint32_t shots;                     /* bullets fired */
+    uint32_t refused;                   /* presses with no free bullet slot */
 } game_stats_t;
 
 /* Runs at hz until stop() returns 1, then fills *stats. draw and input must

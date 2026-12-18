@@ -77,4 +77,7 @@ void cmd_play(char *args[])
         cli_print_num("  longest ", st.work_max_us);
         uart_puts("\r\n");
     }
+    cli_print_num("shots ", st.shots);
+    cli_print_num("  refused (no free slot) ", st.refused);
+    uart_puts("\r\n");
 }

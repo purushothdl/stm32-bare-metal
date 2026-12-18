@@ -54,10 +54,9 @@
  *   show              send the frame (after tear: the cleared one)
  *   stick             the joystick: raw X and Y, and the direction they give,
  *                     10 times a second on one line; any key stops
- *   play <hz>         a 4x4 square in the game loop, on a TIM6 tick of <hz>
- *                     (10-60): it moves one pixel per tick, and holding the
- *                     button draws a ring round it. Any key stops and prints
- *                     ticks, frames, missed ticks and the frame times
+ *   play <hz>         the game on a TIM6 tick of <hz> (10-60): the stick moves
+ *                     the ship, the button fires. Any key stops and prints
+ *                     ticks, frames, missed ticks, frame times and shots
  */
 
 static const cli_cmd_t g_cmds[] = {
