@@ -17,8 +17,9 @@
  * moves sideways, bullets fired with the button, and enemies that fall from
  * random places at the top. Bullets and enemies each live in a fixed pool
  * of slots inside the world. A bullet that touches an enemy frees both
- * slots; an enemy that reaches the ship's row ends the round (the screen
- * freezes with a border), and fire starts the next.
+ * slots and scores 1; an enemy that reaches the ship's row ends the round.
+ * Step 9 adds text: the score top left, the best (HI) top right, and a
+ * GAME OVER panel over the frozen picture until fire starts the next round.
  */
 typedef struct {
     uint32_t ticks;                     /* ticks that passed while it ran */
@@ -30,6 +31,7 @@ typedef struct {
     uint32_t refused;                   /* presses with no free bullet slot */
     uint32_t hits;                      /* enemies shot down, all rounds */
     uint32_t rounds;                    /* rounds lost: an enemy got through */
+    uint32_t best;                      /* best score of any round */
 } game_stats_t;
 
 /* Runs at hz until stop() returns 1, then fills *stats. draw and input must

@@ -1,4 +1,5 @@
 #include "draw.h"
+#include "font.h"
 #include "i2c_dma.h"
 #include "ssd1306.h"
 
@@ -76,6 +77,55 @@ void draw_bitmap(int x, int y, const uint8_t *rows, int w, int h)
             }
         }
     }
+}
+
+int draw_text(int x, int y, const char *s)
+{
+    for (; *s != '\0'; s++) {
+        const uint8_t *g = font_glyph(*s);
+        if (g != 0) {
+            draw_bitmap(x, y, g, FONT_WIDTH, FONT_HEIGHT);
+        }
+        x += FONT_ADVANCE;
+    }
+    return x;
+}
+
+/* The digits come out last first (n % 10), so they are collected, then
+   drawn in reverse. 10 is enough for any 32-bit number. */
+#define DIGITS_MAX      10
+
+int draw_number(int x, int y, uint32_t n)
+{
+    char buf[DIGITS_MAX + 1];
+    int i = DIGITS_MAX;
+
+    buf[i] = '\0';
+    do {
+        buf[--i] = (char)('0' + n % 10u);
+        n /= 10u;
+    } while (n != 0u);
+    return draw_text(x, y, &buf[i]);
+}
+
+/* The last character has no gap after it, so n characters are n x 6 - 1. */
+int draw_text_width(const char *s)
+{
+    int n = 0;
+    while (s[n] != '\0') {
+        n++;
+    }
+    return n > 0 ? n * FONT_ADVANCE - 1 : 0;
+}
+
+int draw_number_width(uint32_t n)
+{
+    int digits = 1;
+    while (n >= 10u) {
+        n /= 10u;
+        digits++;
+    }
+    return digits * FONT_ADVANCE - 1;
 }
 
 i2c_result_t draw_show_async(void)

@@ -1,5 +1,6 @@
 #include "cycles.h"
 #include "draw.h"
+#include "font.h"
 #include "game.h"
 #include "input.h"
 #include "tick.h"
@@ -61,7 +62,21 @@ typedef struct {
     uint32_t ticks;                     /* ticks this round: paces enemy steps and spawns */
     uint32_t rng;                       /* random state; kept across rounds */
     uint8_t over;                       /* 1: an enemy got through; frozen until fire */
+    uint32_t score;                     /* enemies hit this round */
+    uint32_t best;                      /* highest score since play started; kept across rounds */
 } world_t;
+
+/* The GAME OVER panel: a dark box with an outline in the middle of the
+   screen, three lines of text inside.
+     width:  the widest line, "FIRE TO PLAY" (12 x 6 - 1 = 71), plus 5-6
+             blank columns and the outline on each side = 84
+     height: outline 1, blank 4, then 7 + 3 + 7 + 3 + 7 of text, blank 4,
+             outline 1 = 37 */
+#define PANEL_W         84
+#define PANEL_H         37
+#define PANEL_X         ((DRAW_WIDTH - PANEL_W) / 2)
+#define PANEL_Y         ((DRAW_HEIGHT - PANEL_H) / 2)
+#define LINE_GAP        (FONT_HEIGHT + 3)
 
 static int clamp(int v, int lo, int hi)
 {
@@ -134,6 +149,10 @@ static void hit_check(world_t *w, game_stats_t *stats)
                 b->alive = 0u;          /* both slots free again */
                 e->alive = 0u;
                 stats->hits++;
+                w->score++;
+                if (w->score > w->best) {
+                    w->best = w->score;
+                }
                 break;                  /* this bullet is spent */
             }
         }
@@ -201,6 +220,31 @@ static void update(world_t *w, const input_t *in, game_stats_t *stats)
     }
 }
 
+static void text_centred(int y, const char *s)
+{
+    draw_text((DRAW_WIDTH - draw_text_width(s)) / 2, y, s);
+}
+
+/* Over the frozen picture: a dark box first, so nothing behind shows
+   through the text, then the outline and the three lines. */
+static void render_panel(const world_t *w)
+{
+    int y = PANEL_Y + 5;
+
+    draw_rect(PANEL_X, PANEL_Y, PANEL_W, PANEL_H, 0);
+    draw_frame(PANEL_X, PANEL_Y, PANEL_W, PANEL_H);
+
+    text_centred(y, "GAME OVER");
+    y += LINE_GAP;
+
+    /* "SCORE 12": two pieces, measured together so the pair is centred. */
+    int width = draw_text_width("SCORE ") + 1 + draw_number_width(w->score);
+    draw_number(draw_text((DRAW_WIDTH - width) / 2, y, "SCORE "), y, w->score);
+    y += LINE_GAP;
+
+    text_centred(y, "FIRE TO PLAY");
+}
+
 /* Draw the world as it is now. No moving here. */
 static void render(const world_t *w)
 {
@@ -225,8 +269,16 @@ static void render(const world_t *w)
         }
     }
 
+    /* Glyphs only light pixels. Clear both score areas to hide enemies behind them. */
+    draw_rect(0, 0, draw_number_width(w->score), FONT_HEIGHT, 0);
+    draw_number(0, 0, w->score);
+    int hi_w = draw_text_width("HI ") + 1 + draw_number_width(w->best);
+    int hi_x = DRAW_WIDTH - hi_w;
+    draw_rect(hi_x, 0, hi_w, FONT_HEIGHT, 0);
+    draw_number(draw_text(hi_x, 0, "HI "), 0, w->best);
+
     if (w->over) {
-        draw_frame(0, 0, DRAW_WIDTH, DRAW_HEIGHT);  /* "game over" until step 9 has text */
+        render_panel(w);
     }
 }
 
@@ -243,6 +295,7 @@ static void world_start(world_t *w)
     }
     w->ticks = 0u;
     w->over = 0u;
+    w->score = 0u;                      /* w->best is kept */
     /* w->rng is not touched: each round carries on from where the last one
        left it, so rounds differ. game_run seeds it once. */
 }
@@ -258,6 +311,7 @@ static void stats_clear(game_stats_t *s)
     s->refused = 0u;
     s->hits = 0u;
     s->rounds = 0u;
+    s->best = 0u;
 }
 
 void game_run(uint32_t hz, int (*stop)(void), game_stats_t *stats)
@@ -270,6 +324,7 @@ void game_run(uint32_t hz, int (*stop)(void), game_stats_t *stats)
        reach the constant's top bits: the seed is never 0. */
     input_read(&in);
     w.rng = 0x9E3779B9u ^ ((uint32_t)in.raw_x << 16) ^ (uint32_t)in.raw_y;
+    w.best = 0u;
     world_start(&w);
     stats_clear(stats);
     cycles_start();                     /* frame timing: up to 93 ms, far over a tick */
@@ -300,6 +355,7 @@ void game_run(uint32_t hz, int (*stop)(void), game_stats_t *stats)
         stats->frames++;
     }
 
+    stats->best = w.best;
     stats->ticks = tick_now();
     tick_stop();
     (void)draw_wait();

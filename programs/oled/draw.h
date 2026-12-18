@@ -35,6 +35,14 @@ void draw_frame(int x, int y, int w, int h);            /* 1-pixel outline */
    source. Only 1 bits are drawn; 0 bits leave what is under them. */
 void draw_bitmap(int x, int y, const uint8_t *rows, int w, int h);
 
+/* Text in the 5x7 font (font.h), top-left corner at x, y. Each returns the
+   x where the next character would go, so pieces can be drawn one after
+   another. The _width ones measure without drawing, for centring. */
+int draw_text(int x, int y, const char *s);
+int draw_number(int x, int y, uint32_t n);
+int draw_text_width(const char *s);
+int draw_number_width(uint32_t n);
+
 /* Waits for a send still running, then starts this one. The result is
    only about the start; draw_wait() gives how the send ended. */
 i2c_result_t draw_show_async(void);
