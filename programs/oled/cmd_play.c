@@ -79,5 +79,7 @@ void cmd_play(char *args[])
     }
     cli_print_num("shots ", st.shots);
     cli_print_num("  refused (no free slot) ", st.refused);
+    cli_print_num("  hits ", st.hits);
+    cli_print_num("  rounds lost ", st.rounds);
     uart_puts("\r\n");
 }

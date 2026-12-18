@@ -29,6 +29,12 @@ int draw_get(int x, int y);                             /* 1 if lit; 0 off scree
 void draw_rect(int x, int y, int w, int h, int on);     /* filled */
 void draw_frame(int x, int y, int w, int h);            /* 1-pixel outline */
 
+/* A small picture (a sprite) from one byte per row, up to 8 wide. The
+   leftmost pixel is the top bit of the byte as written: 0x10 in a 5-wide
+   row is its first pixel, so the picture reads the right way round in the
+   source. Only 1 bits are drawn; 0 bits leave what is under them. */
+void draw_bitmap(int x, int y, const uint8_t *rows, int w, int h);
+
 /* Waits for a send still running, then starts this one. The result is
    only about the start; draw_wait() gives how the send ended. */
 i2c_result_t draw_show_async(void);

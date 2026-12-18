@@ -67,6 +67,17 @@ void draw_frame(int x, int y, int w, int h)
     draw_rect(x + w - 1, y, 1, h, 1);       /* right */
 }
 
+void draw_bitmap(int x, int y, const uint8_t *rows, int w, int h)
+{
+    for (int r = 0; r < h; r++) {
+        for (int c = 0; c < w; c++) {
+            if ((rows[r] >> (w - 1 - c)) & 1u) {
+                draw_pixel(x + c, y + r, 1);
+            }
+        }
+    }
+}
+
 i2c_result_t draw_show_async(void)
 {
     /* 1. The front frame may still be going out. Wait for it: after the
