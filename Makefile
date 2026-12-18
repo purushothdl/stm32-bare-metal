@@ -8,6 +8,7 @@
 # lib/devices/ -> drivers for off-board parts (rc522, mpu6500, ...)
 #               both are shared by the multi-file programs; unused code is
 #               dropped by --gc-sections
+# lib/graphics/ -> framebuffer and font shared by oled and shooter
 # Baton (the RTOS, ../baton-rtos) is compiled in when a program
 # includes a baton header. Not with delay.h or cycles.h: they take over SysTick.
 # examples/  -> C sources compiled only to assembly for study (never flashed)
@@ -43,10 +44,20 @@ all: programs
 
 programs: $(PROGRAMS)
 
+# The OLED lab keeps its stick and play commands using the standalone game.
+ifneq ($(filter oled shooter,$(P)),)
+EXTRA_SRCS := $(wildcard lib/graphics/*.c)
+CFLAGS += -Ilib/graphics
+endif
+ifeq ($(P),oled)
+EXTRA_SRCS += $(filter-out programs/shooter/main.c,$(wildcard programs/shooter/*.c))
+CFLAGS += -Iprograms/shooter
+endif
+
 # Build one board program: make program P=blink
 program:
 	@mkdir -p $(BUILD)/$(P)
-	@if [ -f programs/$(P)/main.c ]; then srcs="$(wildcard programs/$(P)/*.c) $(wildcard lib/core/*.c) $(wildcard lib/devices/*.c)"; \
+	@if [ -f programs/$(P)/main.c ]; then srcs="$(wildcard programs/$(P)/*.c) $(wildcard lib/core/*.c) $(wildcard lib/devices/*.c) $(EXTRA_SRCS)"; \
 	else srcs="programs/$(P).c"; fi; \
 	incs=""; \
 	if grep -qs '#include "baton' programs/$(P)/*.[ch] programs/$(P).c; then \

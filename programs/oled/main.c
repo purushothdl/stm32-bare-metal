@@ -8,12 +8,12 @@
 #include "uart.h"
 
 /*
- * The 0.96 inch 128x64 OLED (SSD1306) over I2C1. This program grows into the
- * game, so the code is split by job from the start:
+ * The 0.96 inch 128x64 OLED (SSD1306) over I2C1. Display experiments and
+ * commands for testing the standalone shooter.
  *
- *   draw.c                 our copy of the screen: pixels and shapes, then show
- *   input.c                the joystick as a direction (lib/core/adc.c reads it)
- *   game.c                 the game loop on a fixed tick (lib/core/tick.c, TIM6)
+ *   lib/graphics/draw.c    our copy of the screen: pixels and shapes, then show
+ *   ../shooter/input.c     the joystick as a direction (lib/core/adc.c reads it)
+ *   ../shooter/game.c      the game loop on a fixed tick (lib/core/tick.c, TIM6)
  *   lib/core/i2c.c         the bus: start, address, bytes, stop
  *   lib/core/i2c_dma.c     the same with DMA moving the bytes
  *   lib/devices/ssd1306.c  the chip: its commands, sending a frame

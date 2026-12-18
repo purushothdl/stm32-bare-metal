@@ -13,12 +13,12 @@
  * for the last one to leave the wire) inside one tick, or ticks are missed:
  * at 400 kHz a send takes 23.6 ms, so up to about 40 Hz fits.
  *
- * The world so far (steps 7-8): a ship on the bottom row that the stick
+ * The game has a ship on the bottom row that the stick
  * moves sideways, bullets fired with the button, and enemies that fall from
  * random places at the top. Bullets and enemies each live in a fixed pool
  * of slots inside the world. A bullet that touches an enemy frees both
  * slots and scores 1; an enemy that reaches the ship's row ends the round.
- * Step 9 adds text: the score top left, the best (HI) top right, and a
+ * The display shows the score top left, the best (HI) top right, and a
  * GAME OVER panel over the frozen picture until fire starts the next round.
  */
 typedef struct {
@@ -34,8 +34,8 @@ typedef struct {
     uint32_t best;                      /* best score of any round */
 } game_stats_t;
 
-/* Runs at hz until stop() returns 1, then fills *stats. draw and input must
-   be set up, and the display started. */
+/* The caller starts the display and initialises input. Pass a null stop
+   callback for continuous play. On exit, *stats holds the session totals. */
 void game_run(uint32_t hz, int (*stop)(void), game_stats_t *stats);
 
 #endif
