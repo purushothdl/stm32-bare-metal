@@ -10,9 +10,8 @@
 #include "uart.h"
 
 /* Measurements: how long drawing and sending take, and what tearing looks
-   like. Both time with SysTick (cycles.h). */
+   like. Both time with cycles.h. */
 
-#define KHZ             1000u
 #define US_PER_MS       1000u
 
 /* Bytes on the wire for one draw_show_async(): the window commands (address,
@@ -20,6 +19,12 @@
    Each byte takes 9 clocks: 8 bits and the ACK. */
 #define SHOW_BYTES      (8u + 2u + SSD1306_FRAME_BYTES)
 #define CLOCKS_PER_BYTE 9u
+
+/* Wire time in us is clocks x 1,000,000 / Hz. Both sides divided by 100 keeps
+   it inside 32 bits (93 million) and close: /1000 dropped 0.7 kHz of 394.7,
+   which printed 23,619 us for 23,577. */
+#define WIRE_SCALE      10000u
+#define WIRE_HZ_STEP    100u
 #define TEAR_MS_MAX     23u             /* a whole send is about 24 ms */
 
 static void print_us(const char *label, uint32_t cycles)
@@ -28,22 +33,9 @@ static void print_us(const char *label, uint32_t cycles)
     uart_puts(" us\r\n");
 }
 
-/* SysTick counts 24 bits, 93 ms at 180 MHz; a 100 kHz show takes about that. */
-static int fast_enough(void)
-{
-    if (i2c_scl_hz() < I2C_FAST_HZ / 2u) {
-        uart_puts("speed 400 first: at 100 kHz a show is too long for the counter\r\n");
-        return 0;
-    }
-    return 1;
-}
-
 void cmd_time(char *args[])
 {
     (void)args;
-    if (!fast_enough()) {
-        return;
-    }
     cycles_start();
 
     uint32_t t0 = cycles_now();
@@ -80,7 +72,7 @@ void cmd_time(char *args[])
     print_us("show polled  ", polled);
     print_us("show DMA cpu ", cpu);
     print_us("show DMA all ", total);
-    cli_print_num("wire         ", SHOW_BYTES * CLOCKS_PER_BYTE * US_PER_MS / (i2c_scl_hz() / KHZ));
+    cli_print_num("wire         ", SHOW_BYTES * CLOCKS_PER_BYTE * WIRE_SCALE / (i2c_scl_hz() / WIRE_HZ_STEP));
     uart_puts(" us  (bytes x 9 clocks, no gaps)\r\n");
 }
 
@@ -90,9 +82,6 @@ void cmd_tear(char *args[])
 
     if (!parse_u32(args[0], &ms) || ms > TEAR_MS_MAX) {
         uart_puts("tear <0-23>\r\n");
-        return;
-    }
-    if (!fast_enough()) {
         return;
     }
 

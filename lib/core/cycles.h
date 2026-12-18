@@ -5,41 +5,46 @@
 #include "clock.h"
 
 /*
- * A cycle counter for timing and timeouts: SysTick running free at the CPU
- * clock, so one count is one cycle. No interrupt.
+ * A cycle counter for timing and timeouts: CYCCNT in the DWT, a debug unit
+ * inside the CPU. It counts up once per CPU cycle, with no interrupt.
  *
  *   cycles_start();
  *   uint32_t t0 = cycles_now();
  *   ...
  *   uint32_t cycles = cycles_since(t0);
  *
- * SysTick is 24 bits, so an interval must be under 16.7M cycles (93 ms at
- * 180 MHz): longer ones wrap and read short. A timeout limit must stay below
- * that too, or it never fires.
+ * 32 bits: an interval must be under 2^32 cycles (23.8 s at 180 MHz).
  *
- * Shares SysTick with delay.c, which switches it off when a delay ends: call
- * cycles_start() again after delay_us() or delay_ms().
+ * Do not time across a WFI: in Sleep mode HCLK is off unless a debugger set
+ * DBG_SLEEP (RM0390 33.16.3), so the count may stop while the CPU sleeps. Use
+ * a timer for that (adc_tick uses TIM2).
+ *
+ * SysTick is not touched, so this works next to delay.h and under Baton.
+ * Baton reads the same counter, so nothing here may write to it.
+ *
+ * The DWT is not in the SVD or PM0214; the names are from CMSIS core_cm4.h.
  *
  * In the header as static inline: the cost of a read is part of what gets timed.
  */
-#define CYCLES_MASK     0x00FFFFFFu
 #define CYCLES_HZ_PER_MHZ  1000000u
 
+/* Switches the counter on; harmless if it is on already. TRCENA first: it
+   powers the DWT. The count carries on from wherever it was. */
 static inline void cycles_start(void)
 {
-    SysTick->LOAD = CYCLES_MASK;
-    SysTick->VAL = 0u;
-    SysTick->CTRL = SysTick_CTRL_CLKSOURCE_Msk | SysTick_CTRL_ENABLE_Msk;
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 }
 
 static inline uint32_t cycles_now(void)
 {
-    return SysTick->VAL;
+    return DWT->CYCCNT;
 }
 
+/* Unsigned subtraction, so one wrap in between still gives the right answer. */
 static inline uint32_t cycles_since(uint32_t t0)
 {
-    return (t0 - cycles_now()) & CYCLES_MASK;   /* counts down, so t0 is the larger value */
+    return cycles_now() - t0;
 }
 
 /* A count of CPU cycles in microseconds, at the clock running now

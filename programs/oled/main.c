@@ -46,7 +46,7 @@
  *   box <x> <y> <size>   a filled square
  *   border            an outline round the whole screen: are all four edges there?
  *   time              time drawing a test picture, then sending it polled and by
- *                     DMA (400 kHz only)
+ *                     DMA
  *   tear <ms>         light the whole frame and send it; <ms> into the send, clear
  *                     the frame. With one frame (step 4a) the part already sent
  *                     stayed lit; with two (4b) the clear lands in the other

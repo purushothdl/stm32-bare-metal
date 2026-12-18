@@ -10,7 +10,7 @@
 #               dropped by --gc-sections
 # lib/graphics/ -> framebuffer and font shared by oled and shooter
 # Baton (the RTOS, ../baton-rtos) is compiled in when a program
-# includes a baton header. Not with delay.h or cycles.h: they take over SysTick.
+# includes a baton header. Not with delay.h once Baton runs: it takes over SysTick.
 # examples/  -> C sources compiled only to assembly for study (never flashed)
 
 BUILD := build

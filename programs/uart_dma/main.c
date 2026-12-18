@@ -401,8 +401,8 @@ static void cmd_burst(char *args[])
 }
 
 /* Both DMA streams run on with interrupts off; only the handlers wait. So
-   g_write gets one late look however many bytes went by. cycles and delay_us()
-   poll SysTick, so they work with interrupts off. Printing waits until the end:
+   g_write gets one late look however many bytes went by. cycles.h and
+   delay_us() only read counters, so they work with interrupts off. Printing waits until the end:
    the console needs its interrupt too. */
 static void cmd_flood(char *args[])
 {

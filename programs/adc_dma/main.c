@@ -64,7 +64,7 @@
 #define WATCH_MS        200u
 #define HALF_TIMEOUT    1800000u            /* 10 ms at 180 MHz; the slowest half takes 0.7 ms */
 #define RATE_CYCLES     9000000u            /* 50 ms at 180 MHz */
-#define RATE_LIMIT      15000000u           /* give up here: below SysTick's 16.7M wrap */
+#define RATE_LIMIT      15000000u           /* give up here: 83 ms at 180 MHz */
 #define EMPTY_SLOT      0xFFFFu             /* not a 12-bit result: DMA has not written here */
 
 /* periph to memory (DIR = 00), channel 0, half-words on both sides because
@@ -151,7 +151,7 @@ static const volatile uint16_t *wait_half(void)
 {
     const uint32_t both = DMA_LISR_HTIF0 | DMA_LISR_TCIF0;
 
-    cycles_start();                                     /* delay_ms() may have stopped it */
+    cycles_start();
     DMA2->LIFCR = DMA_LIFCR_CHTIF0 | DMA_LIFCR_CTCIF0;  /* only a fresh half counts */
     uint32_t t0 = cycles_now();
     while (cycles_since(t0) < HALF_TIMEOUT) {

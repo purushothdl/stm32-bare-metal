@@ -1,6 +1,5 @@
 #include "stm32f4xx.h"
 #include "clock.h"
-#include "cycles.h"
 #include "imu_dma.h"
 #include "mpu6500_dma.h"
 
@@ -37,6 +36,30 @@ static void span_clear(imu_span_t *s)
     s->sum = 0u;
 }
 
+/* A stopwatch on SysTick, not cycles.h: the main loop sleeps in WFI between
+   beats, where the DWT count may stop. SysTick keeps going. It counts down
+   and has 24 bits, so an interval must be under 93 ms at 180 MHz: the slowest
+   stream, 20 Hz, is 50 ms. */
+#define WATCH_MASK      0x00FFFFFFu
+
+static void watch_start(void)
+{
+    SysTick->LOAD = WATCH_MASK;
+    SysTick->VAL = 0u;
+    SysTick->CTRL = SysTick_CTRL_CLKSOURCE_Msk | SysTick_CTRL_ENABLE_Msk;
+}
+
+static uint32_t watch_now(void)
+{
+    return SysTick->VAL;
+}
+
+/* Cycles from one reading to a later one; the earlier is the larger. */
+static uint32_t watch_between(uint32_t earlier, uint32_t later)
+{
+    return (earlier - later) & WATCH_MASK;
+}
+
 static void span_add(imu_span_t *s, uint32_t cycles)
 {
     s->count++;
@@ -51,12 +74,12 @@ static void span_add(imu_span_t *s, uint32_t cycles)
 
 void TIM3_IRQHandler(void)
 {
-    uint32_t now = cycles_now();            /* first, before any other work */
+    uint32_t now = watch_now();            /* first, before any other work */
 
     TIM3->SR = ~TIM_SR_UIF;                 /* write 0 clears; the 1s change nothing */
 
     if (g_beats != 0u) {
-        span_add(&g_stats.period, (g_beat_time - now) & CYCLES_MASK);   /* counts down */
+        span_add(&g_stats.period, watch_between(g_beat_time, now));
     }
     g_beat_time = now;
     g_beats++;
@@ -77,7 +100,7 @@ void DMA2_Stream0_IRQHandler(void)
             g_latest.bytes[i] = mpu6500_dma_data()[i];
         }
         g_latest.number++;
-        span_add(&g_stats.ready, cycles_since(g_read_began));
+        span_add(&g_stats.ready, watch_between(g_read_began, watch_now()));
     } else {
         g_failed++;
     }
@@ -105,7 +128,7 @@ void imu_stream_start(uint32_t hz)
     g_beats = 0u;
     span_clear(&g_stats.period);
     span_clear(&g_stats.ready);
-    cycles_start();
+    watch_start();
 
     RCC->APB1ENR |= RCC_APB1ENR_TIM3EN;
     (void)RCC->APB1ENR;

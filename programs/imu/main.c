@@ -141,7 +141,7 @@ static void cmd_time(char *args[])
     (void)args;
 
     delay_ms(DRAIN_MS);
-    cycles_start();                         /* after delay_ms, which stops SysTick */
+    cycles_start();
 
     /* polled: the CPU is inside the call from the first byte to the last */
     uint32_t t0 = cycles_now();

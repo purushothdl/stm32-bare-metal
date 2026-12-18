@@ -21,9 +21,8 @@
  * direct nor circular mode is allowed (p.208), so the FIFO is on. DIR = 10
  * (Table 30 p.206): source in S0PAR, destination in S0M0AR.
  *
- * Timing is SysTick, free running at the CPU clock (counts down from 0xFFFFFF,
- * PM0214), so one reading is one cycle. It wraps after 16.7M cycles: far more
- * than any copy here. The cost of the timer reads is measured and subtracted.
+ * Timing is the CPU's own cycle counter (cycles.h). The cost of the counter
+ * reads is measured and subtracted.
  *
  * The CPU loop's speed depends on the optimisation level (Makefile OPT, default
  * 2). Compare numbers only with the level named: OPT=0 gives the slow loop of the

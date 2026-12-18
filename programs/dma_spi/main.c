@@ -269,7 +269,7 @@ static void cmd_busy(char *args[])
         g_tx[i] = (uint8_t)(i * 37u + 11u);
     }
 
-    cycles_start();                         /* delay_ms() switches SysTick off */
+    cycles_start();
     volatile uint32_t spins = 0u;
     uint32_t t0 = cycles_now();
     spi_cs_low();

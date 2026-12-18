@@ -9,7 +9,8 @@
 /* The ADC needs up to 3 us after ADON before its first conversion
    (datasheet table 74, tSTAB). A plain loop: each pass is at least one cycle,
    so this is over 3 us at any clock up to 180 MHz. delay.h is not used,
-   because it would take SysTick from a program timing with cycles.h. */
+   because it would take SysTick from a program that runs on it, such as one on
+   Baton. */
 #define TSTAB_SPINS     1000u
 
 /* Bounds the wait for one conversion: about 3 us normally, 17 us at 4 MHz. */
